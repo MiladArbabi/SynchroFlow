@@ -17,6 +17,9 @@ import type { LocationPulse, LocationStockDetail, WarehouseZone } from '@lasyncr
 
 const PREVIEW_LIMIT = 3;
 
+/** Quantities read the same on every map; `partial` marks a sum that leaves out locations without a record. */
+const units = (n: number, partial = false) => `${n} ${n === 1 ? 'unit' : 'units'}${partial ? ' recorded' : ''}`;
+
 export function floorPlanningHoverPulses(
   zones: readonly WarehouseZone[],
   inspection: Readonly<Record<string, LocationStockDetail>> | undefined,
@@ -36,9 +39,9 @@ export function floorPlanningHoverPulses(
     const sum = aggregateRackStock(zone.location_code, zones, inspection);
     const count = sum.recordedCodes.length + sum.unknownCodes.length - 1, unknown = sum.unknownCodes.filter((code) => code !== zone.location_code).length;
     pulses[zone.location_code] = { title: formatLocationAddress(zone.location_code, byCode), rows: [
-      { label: 'Locations', value: count ? `${count}${unknown ? ` · ${unknown} unknown` : ''}` : 'None assigned' },
-      ...(sum.on_hand_quantity != null ? [{ label: 'On hand', value: String(sum.on_hand_quantity) }, { label: 'Available', value: String(sum.available_quantity) }]
-        : count ? [{ label: 'Stock', value: 'Unknown' }] : []),
+      { label: 'Locations', value: count ? `${count}${unknown ? ` · ${unknown} without a stock record` : ''}` : 'None assigned' },
+      ...(sum.on_hand_quantity != null ? [{ label: 'On hand', value: units(sum.on_hand_quantity, unknown > 0) }, { label: 'Available', value: units(sum.available_quantity!, unknown > 0) }]
+        : count ? [{ label: 'Stock', value: 'No stock record' }] : []),
     ] };
   }
   const targets: Array<{ code: string; levelRow?: string }> = [];
@@ -56,19 +59,19 @@ export function floorPlanningHoverPulses(
     const levelRows = levelRow ? [{ label: 'Shelf', value: levelRow }] : [];
     if (levels?.length) {
       const agg = aggregateRackStock(code, zones, inspection);
-      const levelSummary = `${levels.length} tracked${agg.unknownCodes.length ? ` · ${agg.unknownCodes.length} unknown` : ''}`;
+      const levelSummary = `${levels.length} tracked${agg.unknownCodes.length ? ` · ${agg.unknownCodes.length} without a stock record` : ''}`;
       pulses[code] = agg.on_hand_quantity == null
-        ? { title, rows: [{ label: 'Stock', value: 'Unknown' }, { label: 'Shelves', value: levelSummary }] }
+        ? { title, rows: [{ label: 'Stock', value: 'No stock record' }, { label: 'Shelves', value: levelSummary }] }
         : { title, rows: [
-          { label: 'On hand', value: String(agg.on_hand_quantity) },
-          { label: 'Available', value: String(agg.available_quantity) },
+          { label: 'On hand', value: units(agg.on_hand_quantity, agg.unknownCodes.length > 0) },
+          { label: 'Available', value: units(agg.available_quantity!, agg.unknownCodes.length > 0) },
           { label: 'Shelves', value: levelSummary },
         ] };
       continue;
     }
     const detail = inspection[code];
     if (!detail) {
-      pulses[code] = { title, rows: [...levelRows, { label: 'Stock', value: 'Unknown' }] };
+      pulses[code] = { title, rows: [...levelRows, { label: 'Stock', value: 'No stock record' }] };
       continue;
     }
     const ordered = query
@@ -79,12 +82,12 @@ export function floorPlanningHoverPulses(
       title,
       rows: [
         ...levelRows,
-        { label: 'On hand', value: String(detail.on_hand_quantity) },
-        { label: 'Available', value: String(detail.available_quantity) },
+        { label: 'On hand', value: units(detail.on_hand_quantity) },
+        { label: 'Available', value: units(detail.available_quantity) },
       ],
       preview: ordered.slice(0, PREVIEW_LIMIT).map((variant) => ({
         label: productDisplayName(variant),
-        value: String(variant.on_hand_quantity),
+        value: units(variant.on_hand_quantity),
         tone: variant.on_hand_quantity < 0 || variant.available_quantity < 0 ? 'critical' as const : 'muted' as const,
       })),
       previewRemainder: Math.max(0, detail.variants.length - PREVIEW_LIMIT),

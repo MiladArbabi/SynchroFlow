@@ -523,8 +523,8 @@ describe('UX-C07–C08: symmetrical operational pulse', () => {
   it('shows overlapping order categories separately, never as a summed total', () => {
     renderOverview();
     const needs = domainGroup(ORDERS);
-    expect(needs.textContent).toMatch(/9 blocked/);
-    expect(needs.textContent).toMatch(/27 past SLA/);
+    expect(needs.textContent).toMatch(/blocked9\b/);
+    expect(needs.textContent).toMatch(/past SLA27\b/);
     expect(containsNumber(needs, 36)).toBe(false);
   });
 

@@ -89,17 +89,15 @@ export async function deriveSupplierEvidence(
     };
   }
 
-  const onTimeCount = settledPos.filter(
-    (po) =>
-      po.actual_delivery_date !== null &&
-      po.expected_delivery_date !== null &&
-      new Date(po.actual_delivery_date) <= new Date(po.expected_delivery_date)
-  ).length;
-  const onTimeRatePercent = (onTimeCount / settledPoCount) * 100;
-
   const posWithBothDates = settledPos.filter(
     (po) => po.actual_delivery_date !== null && po.expected_delivery_date !== null
   );
+  // Release D, D2: an order without both dates is neither on time nor late.
+  const onTimeRatePercent =
+    posWithBothDates.length > 0
+      ? (posWithBothDates.filter((po) => new Date(po.actual_delivery_date as string) <= new Date(po.expected_delivery_date as string)).length /
+          posWithBothDates.length) * 100
+      : null;
   const scheduleVarianceDays =
     posWithBothDates.length > 0
       ? posWithBothDates.reduce((sum, po) => {

@@ -1,6 +1,7 @@
 // apps/backend/src/services/wms/wmsAlerts.service.ts
 import { Knex } from 'knex';
 import { dispatchNotification } from '../notifications/notificationDispatch.service.js';
+import { WMS_PUSH_DESTINATION } from '../notifications/notificationDestinations.js';
 
 /**
  * WMS ALERT SERVICE (WM-21)
@@ -70,6 +71,7 @@ async function upsertWmsAlert(
       category    = EXCLUDED.category,
       audience    = EXCLUDED.audience,
       updated_at  = CURRENT_TIMESTAMP,
+      resolved_at = CASE WHEN EXCLUDED.is_active THEN NULL ELSE alerts.resolved_at END,
       dismissed_at = CASE
         WHEN EXCLUDED.is_active = false THEN CURRENT_TIMESTAMP
         ELSE alerts.dismissed_at
@@ -120,7 +122,8 @@ export async function firePickExceptionAlert(
     payload: {
       title: `${stageLabel} exception reported`,
       body:  `Batch ${batchShort} — ${typeLabel}. Review in Problem Center.`,
-      data:  { route: '/problem-center', batchId },
+      url:   WMS_PUSH_DESTINATION.problemCenter,
+      data:  { batchId },
     },
     broadcastToRole: 'owner',
   }).catch((err) => console.error('[WMS_EXCEPTION_PUSH_FAILED]', err.message));
@@ -232,7 +235,8 @@ export async function fireBatchReadyToPackAlert(
       payload: {
         title: 'Batch ready to pack',
         body:  `Batch ${batchShort} pick complete. Claim it to start packing.`,
-        data:  { route: '/wms', batchId },
+        url:   WMS_PUSH_DESTINATION.packBatch(batchId),
+        data:  { batchId },
       },
       broadcastToRole: 'operator',
     }).catch((err) => console.error('[WMS_READY_TO_PACK_PUSH_FAILED]', err.message));
@@ -281,7 +285,8 @@ export function dispatchBatchReadyToShipNotification(shopId: number, batchId: st
     payload: {
       title: 'Batch ready to ship',
       body:  `Batch ${batchShort} packing complete. Confirm shipment.`,
-      data:  { route: '/wms', batchId },
+      url:   WMS_PUSH_DESTINATION.operations,
+      data:  { batchId },
     },
     broadcastToRole: 'owner',
   }).catch((err) => console.error('[WMS_READY_TO_SHIP_PUSH_FAILED]', err.message));
@@ -341,7 +346,8 @@ export async function fireReceiveArrivedAlert(
       payload: {
         title: 'Shipment arrived',
         body:  `PO ${poShort} from ${supplierName} ready to receive.`,
-        data:  { route: '/wms', poId },
+        url:   WMS_PUSH_DESTINATION.operations,
+        data:  { poId },
       },
       broadcastToRole: 'operator',
     }).catch((err) => console.error('[WMS_RECEIVE_ARRIVED_PUSH_FAILED]', err.message));

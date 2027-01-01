@@ -626,14 +626,15 @@ describe('MAP-02 05.8 — server-authoritative overlap validation', () => {
     expect((await create('OK-TOUCH', 7, 4.95)).status).toBe(201);
   });
 
-  it('create: an inactive location and one without a saved size (1 x 0.8 m) still take their space', async () => {
+  // CA-12 supersedes "an inactive location still takes its space".
+  it('create: an inactive location takes no space; one without a saved size (1 x 0.8 m) does', async () => {
     const f = await overlapFixture();
     await insertLocation(f, 'INACTIVE-01', { position_x: 10, position_y: 1 }, { active: false });
     await insertLocation(f, 'NO-SIZE-01', { position_x: 10, position_y: 5, width: null, depth: null });
     const before = await snapshot(f);
-    expectOverlap422(await request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'OVER-02', { position_x: 11, position_y: 1 })), 'INACTIVE-01');
     expectOverlap422(await request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'OVER-03', { position_x: 10.5, position_y: 5.5 })), 'NO-SIZE-01');
     expect(await snapshot(f)).toEqual(before);
+    expect((await request(app).post(zonesUrl).set(auth(f)).send(createBody(f, 'OVER-02', { position_x: 11, position_y: 1 }))).status).toBe(201);
   });
 
   it('accepts locations in or across aisles and shelf areas, overlapping aisles, and addresses inside a rack', async () => {

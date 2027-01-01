@@ -1,6 +1,6 @@
 // SF-UX-ISOMETRIC-MAP-INTEGRITY-001 Package 2 — MI-D23 / MI-D26.
-// Inspection names the full hierarchical address (shared formatter). When the
-// address is not itself scannable, the scannable identity is shown separately.
+// Inspection names the full hierarchical address (shared formatter). Release D
+// (CA-1): the address is what is scanned, so no short code or override is shown.
 // Compact map labels keep the short location code.
 import { render, screen } from '@testing-library/react';
 import FloorPlanningModuleFT2 from '../../../../modules/floor-planning/src/ui/pages/FloorPlanningModuleFT2';
@@ -27,22 +27,23 @@ const props = { data: { zones, product_barcodes: [] }, gridLocations: zones,
 
 const rail = (code: string) => screen.getByRole('complementary', { name: `Location ${code}` });
 
-it('names a hierarchical location by its full address and shows the scannable identity separately', () => {
+it('names a hierarchical location by its full address, which is what is scanned', () => {
   render(<FloorPlanningModuleFT2 {...props} inspectLocationRequest={{ code: 'B-02', seq: 1 }} />);
   expect(rail('B-02')).toHaveTextContent('A-01-PICK-02-B-02');
-  expect(rail('B-02')).toHaveTextContent('Scan B-02');
+  expect(rail('B-02')).not.toHaveTextContent('Scan or type this address.');
+  expect(rail('B-02')).not.toHaveTextContent('Scan B-02');
 });
 
-it('a barcode override is the identity shown as scannable', () => {
+it('a barcode override is an older label only and is not offered for scanning', () => {
   render(<FloorPlanningModuleFT2 {...props} inspectLocationRequest={{ code: 'OVR-1', seq: 1 }} />);
   expect(rail('OVR-1')).toHaveTextContent('A-01-OVR-1');
-  expect(rail('OVR-1')).toHaveTextContent('Scan LEGACY-9');
+  expect(rail('OVR-1')).not.toHaveTextContent('LEGACY-9');
 });
 
-it('a flat location reads exactly as before, with no separate scan line', () => {
+it('a flat location reads the same way', () => {
   render(<FloorPlanningModuleFT2 {...props} inspectLocationRequest={{ code: 'FLAT-1', seq: 1 }} />);
   expect(rail('FLAT-1')).toHaveTextContent('FLAT-1');
-  expect(rail('FLAT-1')).not.toHaveTextContent(/Scan /);
+  expect(rail('FLAT-1')).not.toHaveTextContent('Scan or type this address.');
 });
 
 it('compact map labels keep the short location code', () => {
@@ -54,15 +55,16 @@ it('compact map labels keep the short location code', () => {
 });
 
 // Package 2 closure — the print preview shows what the PDF prints: the full
-// address, plus "SCAN <identity>" when the address is not itself scannable.
-// The barcode symbol keeps the existing identity.
-it('print preview captions match the printed label: address + SCAN line; flat unchanged', async () => {
+// address and nothing else. Release D slice 2 retires the SCAN line; the barcode
+// symbol encodes the address, not the code or override.
+it('print preview captions match the printed label: the address alone; flat unchanged', async () => {
   const { fireEvent } = await import('@testing-library/react');
   render(<FloorPlanningModuleFT2 {...props} />);
-  fireEvent.click(screen.getByRole('button', { name: /Labels for/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Locations & labels' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown locations' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Preview/ }));
   const preview = await screen.findByTestId('print-label-B-02');
-  expect(preview).toHaveTextContent('A-01-PICK-02-B-02');
-  expect(preview).toHaveTextContent('SCAN B-02');
-  expect(screen.getByTestId('print-label-OVR-1')).toHaveTextContent('SCAN LEGACY-9');
+  expect(preview.textContent).toBe('A-01-PICK-02-B-02');
+  expect(screen.getByTestId('print-label-OVR-1').textContent).not.toMatch(/SCAN|LEGACY-9/);
   expect(screen.getByTestId('print-label-FLAT-1').textContent).toBe('FLAT-1');
 });

@@ -479,3 +479,60 @@ it('an unresolved save of another Count is pointed out before it is let go (PC-2
   await screen.findByText('Check your last Count', undefined, slow);
   await heading('C-12');
 });
+
+it('the bin is confirmed by its full address or override; any other value is refused, without a lookup phones may not use (Release D slice 1)', async () => {
+  lines.forEach(l => { l.location_scans = l.location_code === 'C-12' ? ['C-12', 'c12 label', 'A-01-C-12'] : [l.location_code]; });
+  await start(); await heading('C-12');
+  await scan('A-01-B-99', 'That’s not C-12');
+  await type('A-01-C-12');
+  await heading('Scan a product');
+  expect(http.history.post.filter(r => r.url === '/wms/location/resolve')).toHaveLength(0);
+});
+
+it('a code that another bin also answers to confirms nothing (Release D slice 1)', async () => {
+  lines.forEach(l => { l.location_scans = l.location_code === 'C-12' ? ['A-01-C-12'] : [l.location_code]; });
+  await start(); await heading('C-12');
+  await scan('C-12', 'That’s not C-12');
+  await type('A-01-C-12');
+  await heading('Scan a product');
+});
+
+// Certification correction B2: the server's list decides alone when it is present.
+const named = (scans?: string[]) => lines.forEach(l => { if (l.location_code === 'C-12' && scans) l.location_scans = scans; });
+
+it.each(['c-12', 'LOC-C-12', 'loc-c-12', 'C12 LABEL', 'a-01-c-12'])('with a list, %s is not an exact match and is refused', async (value) => {
+  named(['C-12', 'c12 label', 'A-01-C-12']);
+  await start(); await heading('C-12');
+  await scan(value, 'That’s not C-12');
+  expect(screen.queryByRole('heading', { name: 'Scan a product' })).toBeNull();
+});
+
+it.each(['C-12', 'c12 label', 'aisle-a-C-12'])('with a list, the exact value %s confirms the bin', async (value) => {
+  named(['C-12', 'c12 label', 'aisle-a-C-12']);
+  await start(); await heading('C-12');
+  await type(value);
+  await heading('Scan a product');
+});
+
+it('an empty list confirms nothing, not even the code', async () => {
+  named([]);
+  await start(); await heading('C-12');
+  await scan('C-12', 'That’s not C-12');
+  await scan('LOC-C-12', 'That’s not C-12');
+  expect(screen.queryByRole('heading', { name: 'Scan a product' })).toBeNull();
+});
+
+it('an ambiguous code left out of the list is refused in every spelling', async () => {
+  named(['A-01-C-12']);
+  await start(); await heading('C-12');
+  for (const value of ['C-12', 'c-12', 'LOC-C-12']) await scan(value, 'That’s not C-12');
+  expect(screen.queryByRole('heading', { name: 'Scan a product' })).toBeNull();
+});
+
+it('without a list, from an older server, only the code itself is known and an address is refused', async () => {
+  named();
+  await start(); await heading('C-12');
+  await scan('A-01-C-12', 'That’s not C-12');
+  await type('C-12');
+  await heading('Scan a product');
+});

@@ -1312,6 +1312,17 @@ export default function WmsOperationsPage() {
     return data.placements ?? [];
   }, []);
 
+  // Count tells a wrong bin from an ambiguous label and from a lost connection.
+  const handleResolveCountLocation = useCallback(async (scannedValue: string) => {
+    try {
+      const { data } = await axiosInstance.post('/api/v1/wms/location/resolve', { scanned_value: scannedValue });
+      return data?.location_code ? data : null;
+    } catch (error) {
+      if ((error as { response?: { status?: number } })?.response?.status === 404) return null;
+      throw error;
+    }
+  }, []);
+
   const handleResolveLocation = useCallback(async (scannedValue: string) => {
     try {
       const { data } = await axiosInstance.post('/api/v1/wms/location/resolve', {
@@ -1959,6 +1970,7 @@ export default function WmsOperationsPage() {
       onFetchStowTasks={handleFetchStowTasks}
       onFetchStowPlacements={handleFetchStowPlacements}
       onResolveLocation={handleResolveLocation}
+      onResolveCountLocation={handleResolveCountLocation}
       onAssignStowLocation={handleAssignStowLocation}
       canAssignStow={canAssignStow}
       onFetchStowAssignees={handleFetchCountingAssignees}

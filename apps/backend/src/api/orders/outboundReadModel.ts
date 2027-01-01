@@ -1,4 +1,6 @@
 import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.service.js';
+import { readShopPeriod, type ShopPeriod } from '../../services/shop/shopClock.service.js';
+import { ORDER_CANCELLED_SQL } from '../../services/wms/outboundPopulations.js';
 
 // apps/backend/src/api/orders/outboundReadModel.ts
 //
@@ -14,7 +16,7 @@ import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.serv
 // - The interactive Outbound ledger includes packed, partially_shipped and
 //   shipped warehouse states. Its shipped-only export retains the old population
 //   through includePreparation=false. Never use Shopify fulfillment as dispatch.
-// - shipped -> cancelled history remains out of scope.
+// - An order cancelled after it left stays a member: a shipment that happened is not erased.
 //
 // TRACKING COMPLETENESS
 // - Test labels and voided-label tracking rows are excluded, so a voided or
@@ -30,7 +32,7 @@ import { presentTotal } from '../../services/shopify/shopifyOrderFinancials.serv
 //   say how complete the set is.
 
 export const STATES = ['all', 'ready_to_dispatch', 'partially_dispatched', 'needs_action', 'missing_tracking', 'in_transit', 'delivered'] as const;
-export const PERIODS = ['week', 'month', 'all'] as const;
+export const PERIODS = ['today', 'week', 'month', 'all'] as const;
 
 export type OutboundState = (typeof STATES)[number];
 export type OutboundPeriod = (typeof PERIODS)[number];
@@ -51,13 +53,18 @@ export const STATE_PREDICATES: Record<OutboundState, string | null> = {
   )`,
 };
 
-/** Lower shipped_at bound, computed in the shop's local calendar. */
-export const PERIOD_LOWER_BOUND: Record<OutboundPeriod, string | null> = {
-  // Postgres date_trunc('week') is ISO: Monday 00:00.
-  week: `(date_trunc('week', now() AT TIME ZONE s.timezone) AT TIME ZONE s.timezone)`,
-  month: `(date_trunc('month', now() AT TIME ZONE s.timezone) AT TIME ZONE s.timezone)`,
-  all: null,
-};
+/** What a period without a usable shop timezone answers: not known, which is not the same as none. */
+export const PERIOD_UNAVAILABLE = 'shop_timezone';
+
+/**
+ * The moments of a period on the shop clock (week from Monday), as bindings for outboundMembersSql: none for 'all', and
+ * 'unavailable' when the shop has no timezone that can be read.
+ */
+export function outboundPeriodBounds(period: OutboundPeriod, timezone: string | null, now: Date = new Date()): { periodStart: Date; periodEnd: Date } | Record<string, never> | 'unavailable' {
+  if (period === 'all') return {};
+  const range: ShopPeriod | null = readShopPeriod(timezone, period, now);
+  return range ? { periodStart: range.start, periodEnd: range.end } : 'unavailable';
+}
 
 /** Escape LIKE metacharacters so a search term matches literally. */
 export function likeContains(term: string): string {
@@ -67,10 +74,11 @@ export function likeContains(term: string): string {
 
 /**
  * The canonical Outbound population as SQL, ready to use as a CTE body.
- * Bindings: :shopId. `period` bounds shipped_at in the SHOP calendar.
+ * Bindings: :shopId, and those of outboundPeriodBounds: `period` bounds shipped_at in the SHOP calendar.
  */
 export function outboundMembersSql(period: OutboundPeriod, includePreparation = false): string {
-  const periodBound = PERIOD_LOWER_BOUND[period];
+  // Today is what has departed; week and month also hold what is packed, by the time it was packed.
+  const at = includePreparation && period !== 'today' ? 'COALESCE(ows.shipped_at, ows.packed_at)' : 'ows.shipped_at';
   return `
       SELECT
         o.lasyncro_order_id,
@@ -80,10 +88,11 @@ export function outboundMembersSql(period: OutboundPeriod, includePreparation = 
         o.shipping_name,
         COALESCE(ows.shipped_at, ows.packed_at) AS shipped_at,
         ows.status AS dispatch_status,
+        ${ORDER_CANCELLED_SQL} AS order_cancelled,
         ps.departed_count,
         ps.parcels,
         CASE
-          WHEN ows.status = 'shipped' THEN 'dispatched'
+          WHEN ows.status IN ('shipped', 'cancelled') THEN 'dispatched'
           WHEN ps.parcel_count = 0 THEN 'no_closed_parcels'
           WHEN EXISTS (SELECT 1 FROM order_shipment_tracking test
             WHERE test.shop_id = o.shop_id AND test.lasyncro_order_id = o.lasyncro_order_id
@@ -176,8 +185,6 @@ export function outboundMembersSql(period: OutboundPeriod, includePreparation = 
       FROM orders AS o
       JOIN order_warehouse_status AS ows
         ON ows.lasyncro_order_id = o.lasyncro_order_id
-      JOIN shops AS s
-        ON s.id = o.shop_id
       LEFT JOIN LATERAL (
         SELECT t.*, (
           t.carrier_code IN ('shippo', 'sendcloud')
@@ -302,9 +309,10 @@ export function outboundMembersSql(period: OutboundPeriod, includePreparation = 
       ) ps ON true
 
       WHERE o.shop_id = :shopId
-        AND ${includePreparation ? "ows.status IN ('packed', 'partially_shipped', 'shipped')" : "ows.status = 'shipped'"}
+        AND (${includePreparation ? "ows.status IN ('packed', 'partially_shipped', 'shipped')" : "ows.status = 'shipped'"}
+          OR (ows.status = 'cancelled' AND ows.shipped_at IS NOT NULL))
         AND ${includePreparation ? 'COALESCE(ows.shipped_at, ows.packed_at)' : 'ows.shipped_at'} IS NOT NULL
-        ${periodBound ? `AND ${includePreparation ? 'COALESCE(ows.shipped_at, ows.packed_at)' : 'ows.shipped_at'} >= ${periodBound}` : ''}
+        ${period === 'all' ? '' : `AND ${at} >= :periodStart AND ${at} < :periodEnd`}
     `;
 }
 

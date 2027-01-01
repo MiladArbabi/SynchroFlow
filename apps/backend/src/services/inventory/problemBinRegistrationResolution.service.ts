@@ -6,7 +6,7 @@ import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { requireProblemCenterAccess } from '../permissions/problemCenterAccess.service.js';
 import { assertLossDecisionAuthority } from './problemBinResolution.service.js';
-import { resolveLocationIdentity } from '../wms/locationIdentity.service.js';
+import { resolveStoredLocationScan } from '../wms/locationIdentity.service.js';
 import { lockStowDestinationHierarchy, assertStowDestinationEligible } from '../wms/stowDestinationEligibility.service.js';
 import { assertStowLocationCapacity, isLocationCapacityEnforced } from '../wms/stowLocationCapacity.service.js';
 import { problemBinError } from './problemBinQuarantine.service.js';
@@ -34,10 +34,10 @@ export async function settleExactRegistration(trx: Knex.Transaction, shopId: num
   if (await trx('problem_bin_registration_resolutions').where({shop_id:shopId,registration_id:body.registration_id}).first()) throw problemBinError('PROBLEM_BIN_ALREADY_SETTLED');
   const bin = reg.result.problem_bin_location;
   if (!unit || unit.status !== 'quarantined' || unit.current_location_code !== bin || unit.lasyncro_variant_id !== reg.result.variant_id || unit.held_placed_at != null) throw problemBinError('PROBLEM_BIN_CUSTODY_MISMATCH');
-  if ((await resolveLocationIdentity(trx,shopId,body.problem_bin_scan))?.location_code !== bin) throw problemBinError('PROBLEM_BIN_SCAN_MISMATCH');
+  if ((await resolveStoredLocationScan(trx,shopId,body.problem_bin_scan))?.location_code !== bin) throw problemBinError('PROBLEM_BIN_SCAN_MISMATCH');
   let destination: string | null = null;
   if (body.action === 'release') {
-    const dest = await resolveLocationIdentity(trx,shopId,body.destination_scan!);
+    const dest = await resolveStoredLocationScan(trx,shopId,body.destination_scan!);
     const settings = await trx('shop_wms_settings').where({shop_id:shopId}).first('problem_bin_location');
     if (!dest?.active || dest.type !== 'bin' || !['pick','storage'].includes(dest.zone_type) || dest.location_code === bin || settings?.problem_bin_location === dest.location_code) throw problemBinError('PROBLEM_BIN_DESTINATION_INELIGIBLE');
     const origin = await trx('warehouse_locations').where({shop_id:shopId,location_code:bin}).first('warehouse_id');
@@ -113,12 +113,12 @@ export async function settleAggregateRegistration(trx:Knex.Transaction,shopId:nu
  const balance=await trx('problem_bin_registration_balances').where({shop_id:shopId,registration_id:body.registration_id}).forUpdate().first();
  if(!balance)throw problemBinError('PROBLEM_BIN_BALANCE_INVALID');
  const next=aggregateSettlementTransition(balance,body),bin=reg.result.problem_bin_location as string;
- const origin=await resolveLocationIdentity(trx,shopId,body.problem_bin_scan);
+ const origin=await resolveStoredLocationScan(trx,shopId,body.problem_bin_scan);
  if(!origin?.active||origin.type!=='bin'||origin.zone_type!=='problem'||origin.location_code!==bin)throw problemBinError('PROBLEM_BIN_SCAN_MISMATCH');
  await assertStowDestinationEligible(trx,shopId,bin);await assertRegistrationHierarchy(trx,shopId,bin);
  let destination:string|null=null;
  if(body.action==='release'){
-  const dest=await resolveLocationIdentity(trx,shopId,body.destination_scan!);
+  const dest=await resolveStoredLocationScan(trx,shopId,body.destination_scan!);
   if(!dest?.active||dest.type!=='bin'||!['pick','storage'].includes(dest.zone_type)||dest.location_code===bin||dest.warehouse_id!==origin.warehouse_id)throw problemBinError('PROBLEM_BIN_DESTINATION_INELIGIBLE');
   await assertStowDestinationEligible(trx,shopId,dest.location_code);await assertRegistrationHierarchy(trx,shopId,dest.location_code);
   await assertStowLocationCapacity(trx,{shopId,locationCode:dest.location_code,incomingQuantity:body.quantity,enforced:await isLocationCapacityEnforced(trx,shopId)});
@@ -207,12 +207,12 @@ export async function settleCohortRegistration(trx:Knex.Transaction,shopId:numbe
  const balance=await trx('problem_bin_registration_balances').where({shop_id:shopId,registration_id:body.registration_id}).forUpdate().first();
  if(!balance)throw problemBinError('PROBLEM_BIN_BALANCE_INVALID');
  const next=cohortSettlementTransition(balance,body),bin=reg.result.problem_bin_location as string;
- const origin=await resolveLocationIdentity(trx,shopId,body.problem_bin_scan);
+ const origin=await resolveStoredLocationScan(trx,shopId,body.problem_bin_scan);
  if(!origin?.active||origin.type!=='bin'||origin.zone_type!=='problem'||origin.location_code!==bin)throw problemBinError('PROBLEM_BIN_SCAN_MISMATCH');
  await assertStowDestinationEligible(trx,shopId,bin);await assertRegistrationHierarchy(trx,shopId,bin);
  let destination:string|null=null;
  if(body.action==='release'){
-  const dest=await resolveLocationIdentity(trx,shopId,body.destination_scan!);
+  const dest=await resolveStoredLocationScan(trx,shopId,body.destination_scan!);
   if(!dest?.active||dest.type!=='bin'||!['pick','storage'].includes(dest.zone_type)||dest.location_code===bin||dest.warehouse_id!==origin.warehouse_id)throw problemBinError('PROBLEM_BIN_DESTINATION_INELIGIBLE');
   await assertStowDestinationEligible(trx,shopId,dest.location_code);await assertRegistrationHierarchy(trx,shopId,dest.location_code);
   try {await assertStowLocationCapacity(trx,{shopId,locationCode:dest.location_code,incomingQuantity:body.quantity,enforced:await isLocationCapacityEnforced(trx,shopId)});}

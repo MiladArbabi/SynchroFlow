@@ -739,6 +739,126 @@ async function applyReturnLineCascade(
   }
 }
 
+/**
+ * Release D — a return never takes in more than its order shipped. Counts what the desk already received for this
+ * order and item on returns of the same origin, so partial returns add up and an early receipt cannot be taken in
+ * again when its refund arrives. The lock makes concurrent scans of one order line wait for each other.
+ */
+async function assertIntakeWithinOrder(
+  trx: Knex | Knex.Transaction,
+  input: { shopId: number; orderId: string; variantId: string; origin: string; quantity: number; refundLine?: boolean }
+): Promise<void> {
+  const { shopId, orderId, variantId, origin, quantity } = input;
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`return-intake:${shopId}:${orderId}:${variantId}`]);
+  const { rows } = await trx.raw(`
+    SELECT COALESCE((SELECT SUM(u.quantity) FROM order_revenue_units u
+             WHERE u.lasyncro_order_id = :orderId AND u.lasyncro_variant_id = :variantId), 0) AS ordered,
+           COALESCE((SELECT SUM(l.refunded_quantity) FROM refund_execution_line_items l
+             JOIN order_revenue_units u ON u.lasyncro_revenue_unit_id = l.lasyncro_revenue_unit_id
+             WHERE u.lasyncro_order_id = :orderId AND u.lasyncro_variant_id = :variantId
+               AND l.lasyncro_refund_execution_id IS NOT NULL), 0) AS refunded,
+           COALESCE((SELECT SUM(l.quantity_received) FROM refund_execution_line_items l
+             JOIN order_revenue_units u ON u.lasyncro_revenue_unit_id = l.lasyncro_revenue_unit_id
+             JOIN return_jobs j ON j.shop_id = :shopId AND j.origin = :origin AND j.return_job_id = l.return_job_id
+             WHERE u.lasyncro_order_id = :orderId AND u.lasyncro_variant_id = :variantId
+               AND l.lasyncro_refund_execution_id IS NULL AND l.processed_at IS NOT NULL), 0) AS early,
+           COALESCE((SELECT SUM(l.quantity_received) FROM refund_execution_line_items l
+             JOIN order_revenue_units u ON u.lasyncro_revenue_unit_id = l.lasyncro_revenue_unit_id
+             JOIN return_jobs j ON j.shop_id = :shopId AND j.origin = :origin
+               AND (j.return_job_id = l.return_job_id
+                 OR (l.return_job_id IS NULL AND j.lasyncro_refund_execution_id = l.lasyncro_refund_execution_id))
+             WHERE u.lasyncro_order_id = :orderId AND u.lasyncro_variant_id = :variantId AND l.processed_at IS NOT NULL), 0) AS received
+  `, { shopId, orderId, variantId, origin });
+  // A receipt taken before its refund already covers that refund. Its line then adds only what is still to arrive;
+  // any further physical unit is scanned in.
+  if (input.refundLine && Number(rows[0].early) > 0 && quantity > Math.max(0, Number(rows[0].refunded) - Number(rows[0].received))) {
+    throw new ReturnIntakeError('Already received before the refund arrived. Enter 0 for units already counted');
+  }
+  if (quantity + Number(rows[0].received) > Number(rows[0].ordered)) {
+    throw new ReturnIntakeError(`Quantity exceeds what was ordered: ${rows[0].ordered} ordered, ${rows[0].received} already received`);
+  }
+}
+
+/**
+ * Makes the shortfall tasks of one order line's returns say what is missing now. Runs under the intake lock, after a
+ * receipt quantity was saved. Units received before their refund cover one refunded unit each, in the order the
+ * refund lines were first saved. Tasks already resolved stay untouched; a shortage that has arrived is closed, not
+ * removed.
+ */
+async function reconcileReturnShortfalls(
+  trx: Knex | Knex.Transaction,
+  input: { shopId: number; orderId: string; variantId: string; origin: string; operatorId: number; savedReturnJobId?: string }
+): Promise<void> {
+  const { shopId, orderId, variantId, origin, operatorId, savedReturnJobId } = input;
+  const { rows: lines } = await trx.raw(`
+    SELECT j.return_job_id, l.lasyncro_refund_execution_id, l.refunded_quantity, l.quantity_received
+      FROM refund_execution_line_items l
+      JOIN order_revenue_units u ON u.lasyncro_revenue_unit_id = l.lasyncro_revenue_unit_id
+      JOIN return_jobs j ON j.shop_id = :shopId AND j.origin = :origin
+        AND (j.return_job_id = l.return_job_id
+          OR (l.return_job_id IS NULL AND j.lasyncro_refund_execution_id = l.lasyncro_refund_execution_id))
+     WHERE u.lasyncro_order_id = :orderId AND u.lasyncro_variant_id = :variantId AND l.processed_at IS NOT NULL
+     ORDER BY l.processed_at, l.lasyncro_refund_line_item_id
+  `, { shopId, orderId, variantId, origin });
+  // A line claims units when a refund made it or units it names are still missing; any other line is a receipt
+  // taken before a refund.
+  const claims = (l: any) => l.lasyncro_refund_execution_id !== null || l.refunded_quantity > l.quantity_received;
+  const early = lines.filter((l: any) => !claims(l)).reduce((sum: number, l: any) => sum + l.quantity_received, 0);
+  const refundLines = lines.filter(claims);
+
+  let earlyLeft = early;
+  // The return just saved is recalculated even when its line no longer claims anything.
+  const jobs = new Map<string, { claimed: number; missing: number }>(
+    savedReturnJobId ? [[savedReturnJobId, { claimed: 0, missing: 0 }]] : []);
+  for (const saved of refundLines) {
+    const gap = Math.max(0, saved.refunded_quantity - saved.quantity_received);
+    const covered = Math.min(earlyLeft, gap);
+    earlyLeft -= covered;
+    const job = jobs.get(saved.return_job_id) ?? { claimed: 0, missing: 0 };
+    jobs.set(saved.return_job_id, { claimed: job.claimed + saved.refunded_quantity, missing: job.missing + gap - covered });
+  }
+
+  const now = new Date();
+  for (const [returnJobId, { claimed, missing }] of jobs) {
+    const identity = {
+      shop_id: shopId, source: 'returns', source_exception_id: returnJobId,
+      lasyncro_variant_id: variantId, exception_type: 'return_shortfall',
+    };
+    const tasks = await trx('problem_center_tasks').where(identity).orderBy('created_at').forUpdate()
+      .select('problem_task_id', 'status', 'quantity', 'resolution_action', 'notes');
+    const open = tasks.filter((task) => ['open', 'investigating'].includes(task.status));
+    // What someone already decided on is not reported again.
+    const decided = tasks.filter((task) => !open.includes(task) && task.resolution_action !== 'units_received')
+      .reduce((sum, task) => sum + Number(task.quantity), 0);
+    const wanted = Math.max(0, missing - decided);
+
+    const [kept, ...extra] = wanted > 0 ? open : [];
+    const closing = wanted > 0 ? extra : open;
+    if (closing.length > 0) {
+      await trx('problem_center_tasks').where({ shop_id: shopId })
+        .whereIn('problem_task_id', closing.map((task) => task.problem_task_id))
+        .update({
+          status: 'resolved', resolution_action: 'units_received', resolution_notes: 'Closed automatically: the units were received',
+          resolved_by: operatorId, resolved_at: now, updated_at: now,
+        });
+    }
+    if (kept && Number(kept.quantity) !== wanted) {
+      await trx('problem_center_tasks').where({ shop_id: shopId, problem_task_id: kept.problem_task_id }).update({
+        quantity: wanted, updated_at: now,
+        notes: [kept.notes, `Missing units changed from ${kept.quantity} to ${wanted} after a receipt`].filter(Boolean).join('. '),
+      });
+    } else if (!kept && wanted > 0) {
+      await trx('problem_center_tasks').insert({
+        ...identity, status: 'open', quantity: wanted, notes: `Customer claimed ${claimed} units, ${wanted} did not arrive`,
+      });
+      console.info('[RETURN_SHORTFALL]', { returnJobId, claimed, missing: wanted });
+    }
+  }
+}
+
+/** A refused intake; the transaction rolls back whole. */
+export class ReturnIntakeError extends Error {}
+
 // ─── Process Line Item ────────────────────────────────────────────────────────
 export async function processReturnLine(
   input: ProcessReturnLineInput
@@ -749,7 +869,7 @@ export async function processReturnLine(
     // Validate job exists and is in progress
     const job = await trx('return_jobs')
       .where({ return_job_id: returnJobId, shop_id: shopId })
-      .select('status', 'origin')
+      .select('status', 'origin', 'lasyncro_refund_execution_id')
       .first();
 
     if (!job) throw new Error(`[RETURN_LINE_PROCESS] Job not found: ${returnJobId}`);
@@ -764,11 +884,29 @@ export async function processReturnLine(
       .select(
         'reli.lasyncro_refund_line_item_id',
         'reli.refunded_quantity',
+        'reli.return_job_id',
+        'reli.lasyncro_refund_execution_id',
+        'oru.lasyncro_order_id',
         'oru.lasyncro_variant_id',
       )
+      .forUpdate('reli')
       .first();
 
-    if (!line) throw new Error(`[RETURN_LINE_PROCESS] Line item not found: ${refundLineItemId}`);
+    const belongs = line && (line.return_job_id
+      ? line.return_job_id === returnJobId
+      : line.lasyncro_refund_execution_id === job.lasyncro_refund_execution_id);
+    if (!belongs) throw new Error(`[RETURN_LINE_PROCESS] Line item not found: ${refundLineItemId}`);
+    const taken = await trx('refund_execution_line_items')
+      .where({ lasyncro_refund_line_item_id: refundLineItemId }).whereNotNull('processed_at').where('quantity_received', '>', 0)
+      .first('processed_at');
+    // A line saved with nothing received wrote no stock, so a late arrival can still be received on it.
+    if (taken) throw new ReturnIntakeError('This line was already received');
+    await assertIntakeWithinOrder(trx, {
+      shopId, orderId: line.lasyncro_order_id, variantId: line.lasyncro_variant_id, origin: job.origin, quantity: quantityReceived,
+      refundLine: line.lasyncro_refund_execution_id !== null,
+    });
+    const savedBefore = await trx('refund_execution_line_items')
+      .where({ lasyncro_refund_line_item_id: refundLineItemId }).whereNotNull('processed_at').first('processed_at');
 
     const now = new Date();
 
@@ -780,7 +918,8 @@ export async function processReturnLine(
         quantity_received: quantityReceived,
         condition_notes: conditionNotes ?? null,
         processed_by: operatorId,
-        processed_at: now,
+        // A second save keeps the line's first place in the order early receipts are used up in.
+        processed_at: savedBefore?.processed_at ?? now,
       });
 
     // Mark job in_progress
@@ -789,7 +928,7 @@ export async function processReturnLine(
       .update({ status: 'in_progress', updated_at: now });
 
     // ── CASCADE ──────────────────────────────────────────────────────────────
-    await applyReturnLineCascade(trx, {
+    if (quantityReceived > 0) await applyReturnLineCascade(trx, {
       shopId,
       returnJobId,
       lasyncroVariantId: line.lasyncro_variant_id,
@@ -797,21 +936,10 @@ export async function processReturnLine(
       itemCondition,
     });
 
-    // Shortfall detection — customer claimed more units than arrived
-    if (quantityReceived < line.refunded_quantity) {
-      const shortfall = line.refunded_quantity - quantityReceived;
-      await trx('problem_center_tasks').insert({
-        shop_id: shopId,
-        status: 'open',
-        source: 'returns',
-        source_exception_id: returnJobId,
-        lasyncro_variant_id: line.lasyncro_variant_id,
-        quantity: shortfall,
-        exception_type: 'return_shortfall',
-        notes: `Customer claimed ${line.refunded_quantity} units, ${quantityReceived} arrived`,
-      });
-      console.info('[RETURN_SHORTFALL]', { returnJobId, claimed: line.refunded_quantity, received: quantityReceived });
-    }
+    await reconcileReturnShortfalls(trx, {
+      shopId, orderId: line.lasyncro_order_id, variantId: line.lasyncro_variant_id, origin: job.origin, operatorId,
+      savedReturnJobId: returnJobId,
+    });
 
     await writeAuditLog(trx as Knex.Transaction, {
       shopId,
@@ -1531,6 +1659,9 @@ export async function createManualReturnLine(
       .select('lasyncro_revenue_unit_id')
       .first();
     if (!revenueUnit) throw new Error(`[RETURN_LINE_MANUAL] No matching order line for this variant — scan the order barcode first`);
+    await assertIntakeWithinOrder(trx, {
+      shopId, orderId: job.lasyncro_order_id, variantId: resolved.lasyncro_variant_id, origin: job.origin, quantity: quantityReceived,
+    });
 
     const [line] = await trx('refund_execution_line_items')
       .insert({
@@ -1556,6 +1687,9 @@ export async function createManualReturnLine(
       lasyncroVariantId: resolved.lasyncro_variant_id,
       quantityReceived,
       itemCondition,
+    });
+    await reconcileReturnShortfalls(trx, {
+      shopId, orderId: job.lasyncro_order_id, variantId: resolved.lasyncro_variant_id, origin: job.origin, operatorId,
     });
 
     return line.lasyncro_refund_line_item_id;

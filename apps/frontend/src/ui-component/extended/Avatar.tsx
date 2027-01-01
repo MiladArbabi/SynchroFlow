@@ -87,7 +87,7 @@ const Avatar = forwardRef<HTMLDivElement, AvatarProps>(
          } else {
               // Use theme's default Avatar background/text or define explicitly
               colorSx = {
-                 color: theme.palette.mode === 'dark' ? theme.palette.dark?.main : theme.palette.primary.dark,
+                 color: theme.palette.mode === 'dark' ? undefined : theme.palette.primary.dark,
                  bgcolor: theme.palette.action.selected ? theme.palette.text.primary : theme.palette.primary[200],
               }
          }

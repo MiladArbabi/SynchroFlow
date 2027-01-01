@@ -928,7 +928,7 @@ describe('GH-1241 S3C-M4 — grouped close, labels and Stow handoff', () => {
       evidence: [evidence(l, 'defect', 1), evidence(l, 'missing_item', 1)],
       truth: 2,
       stow: [{ quantity: 2, trigger: 'inbound_stock' }],
-      defectRate: 50,
+      defectRate: 33.33, // 1 defective of 3 delivered units (Release D, D2)
       problemCenterTasks: 0,
     });
   });
@@ -953,14 +953,14 @@ describe('GH-1241 S3C-M4 — grouped close, labels and Stow handoff', () => {
       defects: closed.exceptions.filter((e) => e.type === 'defect').map((e) => e.id),
       evidence: evidenceOf(closed, l),
       referenced: read.finalization?.lines?.[0]?.referenced_exception_ids,
-      // defective 1 / accepted 1 — a duplicate would read 200.
+      // defective 1 / delivered 2 — a duplicate would read 100.
       defectRate: side.defectRate,
       truth: closed.truthOnHand,
     }).toEqual({
       defects: [defectId],
       evidence: [evidence(l, 'defect', 1), evidence(l, 'missing_item', 1)],
       referenced: [defectId],
-      defectRate: 100,
+      defectRate: 50, // 1 defective of 2 delivered units (Release D, D2)
       truth: 1,
     });
   });

@@ -5,25 +5,21 @@
 // overridable here. Writing through this endpoint flips timezone_source to
 // 'manual' so a later re-install cannot clobber the merchant's choice.
 //
-// Validation uses Intl rather than a hardcoded list: the IANA database changes
-// (zones split, rename, get added), and a stale allowlist would reject a valid
-// zone the merchant's warehouse actually sits in.
+// Which names are a timezone is decided by the shared resolver (shopClock.service.ts), here and when
+// Shopify supplies one: current IANA names, older names rewritten, no abbreviation and no offset.
 
 import { Request, Response } from 'express';
 import type { Knex } from 'knex';
 import db from '@lasyncro/backend-core/db.js';
 import { resolveShopifyAdminCredentialForConsumer, type ShopifyAdminCredentialConsumerResult } from '../../services/shopify/shopifyAdminCredentialConsumer.service.js';
+import { SHOP_WALL_CLOCK, resolveShopTimezone, shopTimezoneNames } from '../../services/shop/shopClock.service.js';
+import { projectRevenueDaily } from '../../projections/orderRevenueDailyProjection.js';
 import { createShopifyGraphQLClient } from '../../services/shopify/shopifyClient.service.js';
 
-function isValidIanaZone(zone: string): boolean {
-  try {
-    // Throws RangeError on an unknown zone — the runtime's own IANA data is
-    // the source of truth, not a list we would have to maintain.
-    new Intl.DateTimeFormat('en-US', { timeZone: zone });
-    return true;
-  } catch {
-    return false;
-  }
+/** What the setting says: 'missing' and 'invalid' both ask the merchant for a timezone. A value that cannot be read is not repeated. */
+function timezoneAnswer(row: { timezone: string | null; timezone_source: string }) {
+  const timezone = resolveShopTimezone(row.timezone);
+  return { timezone, timezone_source: row.timezone_source, timezone_status: timezone ? 'configured' : row.timezone ? 'invalid' : 'missing' };
 }
 
 export async function httpGetShopTimezone(req: Request, res: Response) {
@@ -42,11 +38,9 @@ export async function httpGetShopTimezone(req: Request, res: Response) {
     if (!row) return res.status(404).json({ error: 'Shop not found' });
 
     return res.json({
-      timezone:        row.timezone,
-      timezone_source: row.timezone_source,
-      // Surfaced so the UI can offer "use my device timezone" without the
-      // merchant having to know what their IANA zone string is.
-      detected_default: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...timezoneAnswer(row),
+      // For the settings page only: what can be chosen, and the merchant's own device by its current name.
+      ...(req.query.options === '1' ? { options: shopTimezoneNames(), device_timezone: resolveShopTimezone(req.query.device) } : {}),
     });
   } catch (err) {
     console.error('[shop-settings] httpGetShopTimezone failed', err);
@@ -58,13 +52,14 @@ export async function httpPatchShopTimezone(req: Request, res: Response) {
   const shopId = req.user?.shopId;
   if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
 
-  const { timezone } = req.body ?? {};
+  const requested: unknown = req.body?.timezone;
 
-  if (typeof timezone !== 'string' || !timezone.trim()) {
+  if (typeof requested !== 'string' || !requested.trim()) {
     return res.status(400).json({ error: 'timezone is required' });
   }
-  if (!isValidIanaZone(timezone)) {
-    return res.status(400).json({ error: `Unknown timezone: ${timezone}` });
+  const timezone = resolveShopTimezone(requested);
+  if (!timezone) {
+    return res.status(400).json({ error: 'Unknown timezone. Use a place, such as Europe/Stockholm, or UTC.' });
   }
 
   try {
@@ -76,11 +71,16 @@ export async function httpPatchShopTimezone(req: Request, res: Response) {
         // Flipping to 'manual' is the whole point: it tells the OAuth path to
         // leave this value alone from now on.
         .update({ timezone, timezone_source: 'manual' });
+      // Each sale moves to its day in the new timezone in the same step, so no reader sees days of both.
+      if (updated) {
+        await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+        await projectRevenueDaily(trx, String(shopId), 0, new Date());
+      }
     });
 
     if (!updated) return res.status(404).json({ error: 'Shop not found' });
 
-    return res.json({ timezone, timezone_source: 'manual' });
+    return res.json(timezoneAnswer({ timezone, timezone_source: 'manual' }));
   } catch (err) {
     console.error('[shop-settings] httpPatchShopTimezone failed', err);
     return res.status(500).json({ error: 'Failed to update shop timezone' });
@@ -95,10 +95,10 @@ export async function httpPatchShopTimezone(req: Request, res: Response) {
 // intelligence feature, so it must be reachable regardless of the shop's
 // commercial tier. It lives in shop_operational_settings alongside fields
 // still owned by the growth-gated /api/v1/modules/cashflow/settings
-// endpoint (daily_cpt_local, monthly_overhead_amount, starting_cash_balance,
-// starting_cash_balance_set_at). This controller only ever reads/writes
-// fulfillment_sla_hours — those other columns remain exclusively owned by
-// the cashflow settings controller and must never be touched here.
+// endpoint (monthly_overhead_amount, starting_cash_balance,
+// starting_cash_balance_set_at). These two handlers only ever read/write
+// fulfillment_sla_hours; daily_cpt_local has its own pair below. The other
+// columns are owned by the cashflow settings controller, which is not mounted.
 
 export async function httpGetFulfillmentSla(req: Request, res: Response) {
   const shopId = req.user?.shopId;
@@ -156,6 +156,50 @@ export async function httpPatchFulfillmentSla(req: Request, res: Response) {
   }
 }
 
+
+// -----------------------------------------------------------------------
+// CARRIER CUTOFF (MAP-05 P6-B) — the shop's one daily cutoff, on the shop
+// clock. Plan and role are decided in the routes. Touches daily_cpt_local only.
+// -----------------------------------------------------------------------
+
+export async function httpGetCarrierCutoff(req: Request, res: Response) {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const row = await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      return trx('shops as s').leftJoin('shop_operational_settings as sos', 'sos.shop_id', 's.id')
+        .where('s.id', shopId).select('s.timezone', 'sos.daily_cpt_local').first();
+    });
+    if (!row) return res.status(404).json({ error: 'Shop not found' });
+    return res.json({ daily_cpt_local: row.daily_cpt_local?.slice(0, 5) ?? null, timezone: resolveShopTimezone(row.timezone) });
+  } catch (err) {
+    console.error('[shop-settings] httpGetCarrierCutoff failed', err);
+    return res.status(500).json({ error: 'Failed to fetch the carrier cutoff' });
+  }
+}
+
+export async function httpPatchCarrierCutoff(req: Request, res: Response) {
+  const shopId = req.user?.shopId;
+  if (!shopId) return res.status(401).json({ error: 'Unauthorized' });
+  const value: unknown = req.body?.daily_cpt_local;
+  if (value !== null && !(typeof value === 'string' && SHOP_WALL_CLOCK.test(value))) {
+    return res.status(400).json({ error: 'daily_cpt_local must be a time from 00:00 to 23:59, or null' });
+  }
+  try {
+    await db.transaction(async (trx) => {
+      await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      await trx('shop_operational_settings')
+        .insert({ shop_id: shopId, fulfillment_sla_hours: 24, daily_cpt_local: value })
+        .onConflict('shop_id')
+        .merge({ daily_cpt_local: value, updated_at: trx.fn.now() });
+    });
+    return res.json({ daily_cpt_local: value });
+  } catch (err) {
+    console.error('[shop-settings] httpPatchCarrierCutoff failed', err);
+    return res.status(500).json({ error: 'Failed to update the carrier cutoff' });
+  }
+}
 
 const SHOPIFY_LOCATIONS_QUERY = `
   query ShopifyLocations {

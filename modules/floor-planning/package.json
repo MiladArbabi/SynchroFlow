@@ -14,6 +14,14 @@
     ".": {
       "types": "./dist/ui/index.d.ts",
       "default": "./dist/ui/index.js"
+    },
+    "./inspection": {
+      "types": "./dist/ui/inspection.d.ts",
+      "default": "./dist/ui/inspection.js"
+    },
+    "./map-filter": {
+      "types": "./dist/ui/map-filter.d.ts",
+      "default": "./dist/ui/map-filter.js"
     }
   },
   "devDependencies": {

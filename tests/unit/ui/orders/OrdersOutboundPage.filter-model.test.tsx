@@ -39,6 +39,11 @@ jest.mock('@lasyncro/shared/ui', () => {
   );
   return {
     __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListPagination'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSearchField'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSort'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
     OperationalContextShell,
     FilterChipGroup,
     EntityDetailModal: ({ children }: any) => React.createElement(React.Fragment, {}, children),
@@ -183,7 +188,7 @@ beforeEach(() => {
 
 let queryClient: QueryClient;
 
-function renderPage() {
+function renderPage(route = '/orders/outbound') {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   renderWithProviders(
     <QueryClientProvider client={queryClient}>
@@ -191,6 +196,7 @@ function renderPage() {
         <OrdersOutboundPage />
       </ConfigProvider>
     </QueryClientProvider>,
+    { routerProps: { initialEntries: [route] } },
   );
   return userEvent.setup();
 }
@@ -419,4 +425,79 @@ describe('OUTBOUND SLICE C R8 — Needs action is the server working set, not a 
     // The legacy 100-row sample row must never become a ledger row.
     expect(within(primary).queryByText(new RegExp(LEGACY_SAMPLE_ROW_ID))).toBeNull();
   });
+});
+
+// MAP-05 P3: a map station states its population in the address.
+describe('deep link', () => {
+  it.each([
+    ['ready_to_dispatch', 'all'],
+    ['all', 'today'],
+  ])('asks for state=%s period=%s on the first request', async (state, period) => {
+    renderPage(`/orders/outbound?state=${state}&period=${period}`);
+    await waitFor(() => expect(outboundRequests().length).toBeGreaterThan(0));
+    expect(outboundRequests()[0].get('state')).toBe(state);
+    expect(outboundRequests()[0].get('period')).toBe(period);
+  });
+
+  it('ignores values it does not know', async () => {
+    renderPage('/orders/outbound?state=nonsense&period=decade');
+    await waitFor(() => expect(outboundRequests().length).toBeGreaterThan(0));
+    expect(outboundRequests()[0].get('state')).toBe('all');
+    expect(outboundRequests()[0].get('period')).toBe('week');
+  });
+});
+
+// A commercial cancellation is its own truth, beside whatever the parcel has physically done.
+it.each([
+  ['packed', 'Awaiting handover · Order cancelled'],
+  ['shipped', 'Dispatched · Order cancelled'],
+])('a cancelled order whose parcel is %s', async (dispatch_status, label) => {
+  const usual = mockGet.getMockImplementation()!;
+  mockGet.mockImplementation((url, config) => pathOf(url) !== OUTBOUND ? usual(url, config) : Promise.resolve({ data: {
+    ...outboundResponse(toParams(url, config)), orders: [{ ...outboundResponse(toParams(url, config)).orders[0], dispatch_status, order_cancelled: true }] } }));
+  try {
+    renderPage('/orders/outbound?state=all&period=today');
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  } finally { mockGet.mockImplementation(usual); }
+});
+
+// ─── MAP-05 P6-B C2 — A PERIOD NEEDS THE SHOP'S TIMEZONE ─────────────────────
+
+describe('MAP-05 P6-B C2 — a period without a shop timezone', () => {
+  it('says why, offers the setting and all orders, and never says that there are none', async () => {
+    const normal = mockGet.getMockImplementation()!;
+    mockGet.mockImplementation((url, config) => {
+      const params = toParams(url, config);
+      return pathOf(url) === OUTBOUND && params.get('period') !== 'all'
+        ? Promise.resolve({ data: { ...outboundResponse(params), orders: [], total: null, summary: null, period_unavailable: 'shop_timezone' } }) as never
+        : normal(url, config);
+    });
+    try {
+      const user = renderPage();
+      const primary = await findPrimary();
+      expect(await within(primary).findByText(/needs your shop timezone/i)).toBeInTheDocument();
+      expect(within(primary).getByRole('link', { name: /set timezone/i })).toHaveAttribute('href', '/settings/localization');
+      expect(within(primary).queryByText(/no orders match|no outbound orders/i)).toBeNull();
+      await user.click(within(primary).getByRole('button', { name: /show all time/i }));
+      await expectLedgerRequest({ state: 'all', period: 'all', q: '', page: 1 });
+      expect(within(primary).queryByText(/needs your shop timezone/i)).toBeNull();
+    } finally { mockGet.mockImplementation(normal); }
+  });
+});
+
+describe('UX-UNIFICATION-01 — search shares the period row', () => {
+  it('sits beside the date filters, in the same wrapping row', async () => {
+    renderPage();
+    const period = await screen.findByRole('group', { name: 'Shipped period' });
+    const search = screen.getByRole('searchbox', { name: /search by order number/i });
+    expect(period.parentElement).toContainElement(search);
+    expect(period.parentElement).not.toContainElement(screen.getByRole('group', { name: 'Shipping state filter' }));
+  });
+});
+
+it('UX-COMPLIANCE-02: an empty value on a stacked row keeps its field name', async () => {
+  renderPage();
+  // jsdom has no layout: this proves the names exist, the browser proves where they show.
+  expect((await screen.findAllByText('Carrier:')).length).toBe(2);
+  expect(screen.getAllByText('Live status:').length).toBe(1);
 });

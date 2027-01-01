@@ -87,7 +87,7 @@ it('Enter and blur submit once, block completion while pending, and malformed dr
   expect(input).toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByRole('button', { name: 'Done editing' })).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
-  expect(changeMode).toHaveBeenCalledWith('inspect');
+  expect(changeMode).toHaveBeenCalledWith('inspect', 'BIN-S2C'); // UNIFIED-MAP-01: with what was selected
   fireEvent.change(input, { target: { value: '2.301' } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Done editing' })).toBeEnabled());
 });
@@ -287,7 +287,7 @@ it.each(['resolve', 'reject'] as const)('recovery: Escape during a pending save 
 });
 
 
-it.each([['Width', 0], ['Number of shelves', 4]] as const)('recovery: keyboard traversal and Escape in %s do not retry rejection', async (label, tabs) => {
+it.each([['Width', 0], ['Access space in front', 4], ['Number of shelves', 6]] as const)('recovery: keyboard traversal and Escape in %s do not retry rejection', async (label, tabs) => {
   const user = userEvent.setup();
   const update = jest.fn().mockRejectedValue({ response: { status: 422, data: { message: 'Outside boundary' } } });
   const { container } = render(<CanvasEditor zones={[root, bin]} onUpdateZone={update} />);
@@ -296,12 +296,13 @@ it.each([['Width', 0], ['Number of shelves', 4]] as const)('recovery: keyboard t
   fireEvent.change(width, { target: { value: '999.999' } });
   await act(async () => fireEvent.keyDown(width, { key: 'Enter' }));
   await user.click(width);
-  // Width -> depth -> X -> Y -> shelves -> Multiply -> Deactivate -> Remove from floor (MAP-02 C4 order).
+  // Width -> depth -> X -> Y -> front -> rear -> shelves -> Multiply -> Deactivate -> Remove from floor.
+  // MAP-02 C4 order with access space beside the dimensions (MAP-05 P5-16, ratified 2026-12-29; it was shelves right after Y).
   for (let i = 0; i < tabs; i++) await user.tab();
   expect(screen.getByLabelText(label)).toHaveFocus();
   expect(screen.getByRole('alert')).toHaveTextContent('Outside boundary');
   await user.keyboard('{Escape}');
-  for (let i = tabs; i < 7; i++) await user.tab();
+  for (let i = tabs; i < 9; i++) await user.tab();
   expect(screen.getByRole('button', { name: 'Remove from floor' })).toHaveFocus();
   expect(update).toHaveBeenCalledTimes(1);
   expect(width).toHaveValue('2');

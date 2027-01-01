@@ -111,10 +111,30 @@ export function carrierCutoffCopy(cptLocal: string | null, hoursToCpt: number | 
   const time = `${match[1]}:${match[2]}`;
   if (hoursToCpt === null) return `Today's ${time} cutoff has passed`;
   if (!Number.isFinite(hoursToCpt) || hoursToCpt < 0) return null;
-  const minutes = Math.round(hoursToCpt * 60);
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `Carrier cutoff ${time} (shop time) · ${h > 0 ? `${h}h ${m}m` : `${m}m`} left`;
+  return `Carrier cutoff ${time} (shop time) · ${duration(Math.round(hoursToCpt * 60))} left`;
+}
+
+const duration = (minutes: number) => (minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`);
+
+/** The same cutoff as Overview gets it (MAP-05 P6-B): the server tells unset, passed and unknown apart. */
+export interface CarrierCutoff { state: 'unset' | 'upcoming' | 'passed' | 'unknown'; local_time: string | null; minutes_left: number | null }
+
+/** `current`: the answer is not out of date. The time left is never shown from an old answer. */
+export function liveCutoffCopy(cutoff: CarrierCutoff | undefined, current: boolean): string {
+  if (cutoff?.state === 'unset') return 'Not set';
+  if (!cutoff?.local_time || cutoff.state === 'unknown') return 'Time left not available';
+  if (!current) return `${cutoff.local_time} shop time · time left not available`;
+  return cutoff.state === 'passed' || cutoff.minutes_left == null ? `Today's ${cutoff.local_time} has passed` : `${cutoff.local_time} shop time · ${duration(cutoff.minutes_left)} left`;
+}
+
+/** The cutoff on Warehouse Analytics and the floor display, in every state. An older server sends only the time and the hours left. */
+export function dailyCutoffCopy(live: { carrier_cutoff?: CarrierCutoff; cpt_local: string | null; hours_to_cpt: number | null }): string | null {
+  const cutoff = live.carrier_cutoff;
+  if (!cutoff) return carrierCutoffCopy(live.cpt_local, live.hours_to_cpt);
+  if (cutoff.state === 'unset') return 'Carrier cutoff not set';
+  const known = cutoff.state === 'passed' ? carrierCutoffCopy(cutoff.local_time, null)
+    : cutoff.state === 'upcoming' && cutoff.minutes_left != null ? carrierCutoffCopy(cutoff.local_time, cutoff.minutes_left / 60) : null;
+  return known ?? 'Carrier cutoff: time left not available';
 }
 
 // ─── Assigned to active batches (safeguard) ──────────────────────────────────

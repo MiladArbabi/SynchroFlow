@@ -34,6 +34,8 @@ const mockUseProblemCenter = jest.fn();
 const mockUseOrderPool = jest.fn();
 const mockUseConstrainedOrders = jest.fn();
 const mockEmit = jest.fn();
+const mockCanvas = jest.fn();
+let mockRole = 'owner';
 
 // Exposes the props the production page cannot be observed through
 // otherwise: pulse/morningBrief continuity and the supplied mapContent.
@@ -46,6 +48,15 @@ const mockOverviewModuleFT2 = jest.fn((props: Record<string, unknown>) => (
 ));
 
 // UX-C15 harness: the map product-inspection seam is inert here.
+// Layer switches and the plan offer live inside the Filter menu. They are also rendered here, to be driven directly.
+jest.mock('@lasyncro/floor-planning/map-filter', () => {
+  const actual = jest.requireActual('@lasyncro/floor-planning/map-filter');
+  return { ...actual, MapFilterMenu: (props: { mapLayers?: { label: string; shown: boolean; onToggle: () => void }[]; offer?: { label: string; plan: string; onOpen?: () => void } }) => <>
+    <actual.MapFilterMenu {...props} />
+    {props.offer && <button type="button" data-testid="offer" disabled={!props.offer.onOpen} onClick={props.offer.onOpen}>{props.offer.label} {props.offer.plan}</button>}
+    {props.mapLayers?.map(layer => <button key={layer.label} type="button" aria-pressed={layer.shown} onClick={layer.onToggle}>{layer.label}</button>)}
+  </> };
+});
 jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
@@ -66,13 +77,13 @@ jest.mock('@lasyncro/shared/ui', () => ({
   ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   // The stand-in offers the layer controls of the legend it is given; the real canvas draws them itself.
-  IsometricCanvas: ({ zones, legend = [] }: { zones: Array<{ location_code: string }>; legend?: Array<{ label: string; shown?: boolean; onToggle?: () => void }> }) => (
+  IsometricCanvas: ({ zones, legend = [], legendOffer, ...rest }: { zones: Array<{ location_code: string }>; legend?: Array<{ label: string; shown?: boolean; onToggle?: () => void }>; legendOffer?: { label: string; plan: string; onOpen?: () => void } }) => { mockCanvas({ zones, legend, legendOffer, ...rest }); return (
     <div data-testid={zones[0]?.location_code === 'PREVIEW' ? 'synthetic-map' : 'live-map'}>
       {legend.filter(item => item.onToggle).map(item => (
         <button key={item.label} type="button" aria-pressed={item.shown} onClick={item.onToggle}>{item.label}</button>
       ))}
     </div>
-  ),
+  ); },
 }));
 
 jest.mock('analytics/useUiEvents', () => ({
@@ -81,7 +92,7 @@ jest.mock('analytics/useUiEvents', () => ({
 
 jest.mock('contexts/AuthContext', () => ({
   useAuth: () => ({
-    user: { role: 'owner', first_name: 'Milad' },
+    user: { role: mockRole, first_name: 'Milad' },
     isLoading: false,
   }),
 }));
@@ -179,7 +190,7 @@ jest.mock('pages/wms/useOrderPool', () => ({
     return {
       data: {
         eligible_order_count: 0,
-        summary: { blocked_count: 0 },
+        summary: { blocked_count: 0, ready_for_release_count: 6 },
       },
       isPending: false,
       isError: false,
@@ -215,6 +226,7 @@ jest.mock('pages/orders/useAddressResolutionOrders', () => ({
   useInvalidateAddressResolutionOrders: () => jest.fn(),
 }));
 
+import { CAPABILITY_REQUIREMENTS, evaluateAccess, standardContextForTier, type CapabilityId, type Tier } from '@lasyncro/commercial-policy';
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
 // SF-CI-EFFICIENCY-002 F: shared shell-child stubs (see __fixtures__/shellStubs).
@@ -248,6 +260,7 @@ const initialBrief = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockResolved = true;
+  mockRole = 'owner';
   mockUseFloorPlanning.mockReturnValue({
     data: {
       zones: [
@@ -289,58 +302,134 @@ beforeEach(() => {
 });
 
 // ===========================================================================
-// OVLM-A — legacy tier Growth/Scale + canonical DENY: denied path must win
+// OVLM-A — MAP-05 P4: live work denied, floor allowed. The real map stays and nothing live is asked for.
+// A legacy tier that would allow it must not win over the canonical decision.
 // ===========================================================================
-describe('OVLM-A — canonical overview.live_map DENY wins over a permissive legacy tier', () => {
-  it('legacy tier growth (would satisfy the legacy hasMapTier check), canonical DENY — teaser wins, live map absent, polling disabled', () => {
-    mockTier = 'growth';
-    mockDecide = () => DENY_TIER_TOO_LOW('growth');
+const lastCanvas = () => mockCanvas.mock.calls.at(-1)![0];
+const LIVE_REQUESTS = [mockUseWmsLiveActivity, mockUseProblemCenter, mockUseOrderPool, mockUseConstrainedOrders];
+const denyLive = (tier: string) => (id: string) => (id === 'overview.live_map' ? DENY_TIER_TOO_LOW(tier) : ALLOW);
+
+describe('OVLM-A — a canonical overview.live_map DENY keeps the map and stops everything live', () => {
+  it.each(['growth', 'scale'] as const)('legacy tier %s: real map with stock, no live request at any time, no blurred preview', (tier) => {
+    mockTier = tier;
+    mockDecide = denyLive('growth');
     render(<OverviewPageFT2 />);
 
-    // Scoped to the map-content slot: the teaser itself renders its own
-    // decorative preview IsometricCanvas (also mocked to this testid), so an
-    // unscoped query would be ambiguous between the two.
-    expect(screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')).toBeNull();
-    expect(screen.getByTestId('map-content')).toContainElement(screen.getByText('Overview live map'));
-    expect(screen.getByTestId('synthetic-map')).toBeInTheDocument();
-    expect(mockUseWmsLiveActivity).toHaveBeenLastCalledWith(false);
-    // P0-A3-2 CORRECTION: a denial must also stop ACQUIRING floor geometry,
-    // not merely stop rendering it.
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(false);
-    expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
-    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
-    expect(mockUseProblemCenter).toHaveBeenLastCalledWith(false);
-    expect(mockUseOrderPool).toHaveBeenLastCalledWith(false);
-    expect(mockUseConstrainedOrders).toHaveBeenLastCalledWith(false);
-  });
-
-  it('legacy tier scale, canonical DENY — same authority requirement', () => {
-    mockTier = 'scale';
-    mockDecide = () => DENY_TIER_TOO_LOW('growth');
-    render(<OverviewPageFT2 />);
-
-    // Scoped to the map-content slot: the teaser itself renders its own
-    // decorative preview IsometricCanvas (also mocked to this testid), so an
-    // unscoped query would be ambiguous between the two.
-    expect(screen.getByTestId('map-content').querySelector('[data-testid="live-map"]')).toBeNull();
-    expect(screen.getByTestId('map-content')).toContainElement(screen.getByText('Overview live map'));
-    expect(screen.getByTestId('synthetic-map')).toBeInTheDocument();
-    expect(mockUseWmsLiveActivity).toHaveBeenLastCalledWith(false);
-    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(false);
-    expect(mockUseOccupancy).toHaveBeenLastCalledWith(false);
-    expect(mockUseIdleAlerts).not.toHaveBeenCalled();
-    expect(mockUseProblemCenter).toHaveBeenLastCalledWith(false);
-    expect(mockUseOrderPool).toHaveBeenLastCalledWith(false);
-    expect(mockUseConstrainedOrders).toHaveBeenLastCalledWith(false);
-  });
-
-  it('GREEN CONTROL: Pulse and Decisions continuity survive a commercial denial', () => {
-    mockTier = 'growth';
-    mockDecide = () => DENY_TIER_TOO_LOW('growth');
-    render(<OverviewPageFT2 />);
-
+    expect(screen.getByTestId('live-map')).toBeInTheDocument();
+    expect(screen.queryByTestId('synthetic-map')).toBeNull();
+    expect(mockUseFloorPlanning).toHaveBeenLastCalledWith(true);
+    expect(mockUseOccupancy).toHaveBeenLastCalledWith(true);
+    for (const hook of LIVE_REQUESTS) expect(hook).not.toHaveBeenCalledWith(true);
     expect(screen.getByTestId('pulse-prop')).toHaveTextContent('present');
     expect(screen.getByTestId('morning-brief-prop')).toHaveTextContent('present');
+  });
+
+  it('without the floor capability nothing of the floor is acquired either', () => {
+    mockTier = 'growth';
+    mockDecide = () => DENY_TIER_TOO_LOW('growth');
+    render(<OverviewPageFT2 />);
+    expect(mockCanvas).not.toHaveBeenCalled();
+    expect(mockUseFloorPlanning).not.toHaveBeenCalledWith(true);
+    for (const hook of LIVE_REQUESTS) expect(hook).not.toHaveBeenCalledWith(true);
+  });
+});
+
+describe('MAP-05 P4 — the shared map on each plan (canonical policy)', () => {
+  const plan = (tier: Tier) => {
+    mockTier = tier;
+    mockDecide = (id) => evaluateAccess(CAPABILITY_REQUIREMENTS[id as CapabilityId], standardContextForTier(tier)) as never;
+  };
+  // Answers left in the cache by a Growth trial: they must not reach a lower plan.
+  const leftovers = () => {
+    mockUseProblemCenter.mockReset();
+    mockUseWmsLiveActivity.mockReturnValue({ data: {
+      pickerPositions: [], activeBatches: [{ batch_id: 'b', status: 'picking', picked_lines: 1, total_lines: 2, total_units: 2, units_packed: 0 }],
+      stowPressure: { by_location: [{ location_code: 'A-1', pending_units: 9, pending_tasks: 1 }] }, receiveAtDock: [{ location_code: 'A-1', units: 7 }],
+      awaitingPackUnits: 5, shippedToday: 4, packedNotShipped: 3, staleThresholdMinutes: 15,
+    }, isLoading: false, isError: false });
+  };
+
+  it.each<Tier>(['starter', 'core'])('%s: map, stock layer and search; no work layer, station, notice or footer status', (tier) => {
+    plan(tier); leftovers();
+    render(<OverviewPageFT2 />);
+    const canvas = lastCanvas();
+    expect(screen.getByTestId('live-map')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stock recorded' })).toHaveAttribute('aria-pressed', 'true');
+    for (const layer of ['Action required', 'In progress']) expect(screen.queryByRole('button', { name: layer })).toBeNull();
+    expect(canvas.stations).toBeUndefined();
+    expect(canvas.reservedStations).toEqual([]);
+    for (const live of ['workStateByLocation', 'newWorkCodes', 'problemByLocation', 'problemTaskTotal', 'unlocatedProblemTaskTotal']) expect(canvas[live]).toBeUndefined();
+    expect(canvas.operationalPresentationByLocation).toEqual({});
+    const card = JSON.stringify(canvas.locationPulseByCode['A-1']);
+    expect(card).toMatch(/Loading…|Unavailable|No stock record/);
+    expect(card).not.toMatch(/Awaiting stow|Received here|Work waiting|Open issues/);
+    const slot = screen.getByTestId('map-content').textContent;
+    expect(slot).not.toMatch(/picking|packing|units to pack|awaiting pickup|No active batches|warehouse activity|open problems/i);
+    expect(screen.getByRole('button', { name: /Edit floor map/ })).toBeInTheDocument();
+    const { operationsPulse } = mockOverviewModuleFT2.mock.calls.at(-1)![0] as any;
+    expect(operationsPulse.fulfillment.activeBatchCount).toBe(0);
+    expect(operationsPulse.inbound).toEqual({ receiveAtDockUnits: 0, awaitingStowUnits: 0 });
+    for (const hook of LIVE_REQUESTS) expect(hook).not.toHaveBeenCalledWith(true);
+  });
+
+  it.each<Tier>(['growth', 'scale'])('%s: every live layer and station, and no offer', (tier) => {
+    plan(tier);
+    render(<OverviewPageFT2 />);
+    for (const layer of ['Stock recorded', 'Action required', 'In progress']) expect(screen.getByRole('button', { name: layer })).toBeInTheDocument();
+    expect(lastCanvas().reservedStations).toEqual([]);
+    expect(document.querySelector('[data-map-notice]')).not.toBeNull();
+    for (const hook of LIVE_REQUESTS) expect(hook).toHaveBeenLastCalledWith(true);
+    expect(screen.queryByTestId('offer')).toBeNull();
+  });
+
+  it('Growth trial to Basic to Core to Growth: the same floor all the way, live work only on Growth', () => {
+    plan('growth'); leftovers();
+    const { rerender } = render(<OverviewPageFT2 />);
+    const floor = lastCanvas().zones;
+    expect(lastCanvas().operationalPresentationByLocation['A-1']).toBeDefined();
+    for (const tier of ['starter', 'core'] as const) {
+      plan(tier); rerender(<OverviewPageFT2 />);
+      expect(lastCanvas().zones).toEqual(floor);
+      expect(document.querySelector('[data-map-notice]')).toBeNull();
+      expect(lastCanvas().operationalPresentationByLocation).toEqual({});
+      for (const hook of LIVE_REQUESTS) expect(hook).toHaveBeenLastCalledWith(false);
+    }
+    plan('growth'); rerender(<OverviewPageFT2 />);
+    expect(lastCanvas().reservedStations).toEqual([]);
+    expect(document.querySelector('[data-map-notice]')).not.toBeNull();
+    expect(screen.queryByTestId('offer')).toBeNull();
+  });
+
+  it('an order pool still cached from a higher plan is not shown after the plan ends', () => {
+    const ready = () => (mockOverviewModuleFT2.mock.calls.at(-1)![0] as { operationsPulse: { orders: { readyCount: number } } }).operationsPulse.orders.readyCount;
+    plan('growth');
+    const { rerender } = render(<OverviewPageFT2 />);
+    expect(ready()).toBe(6);
+    plan('starter'); rerender(<OverviewPageFT2 />);
+    expect(ready()).toBe(0);
+  });
+
+  it('one offer: the owner can open the plans, an administrator only reads it, an operator does not see it', () => {
+    plan('core');
+    const { unmount } = render(<OverviewPageFT2 />);
+    expect(screen.getAllByTestId('offer')).toHaveLength(1);
+    expect(screen.getByTestId('offer')).toBeEnabled();
+    unmount();
+    mockRole = 'admin';
+    const admin = render(<OverviewPageFT2 />);
+    expect(screen.getByTestId('offer')).toBeDisabled();
+    admin.unmount();
+    mockRole = 'operator';
+    render(<OverviewPageFT2 />);
+    expect(screen.queryByTestId('offer')).toBeNull();
+  });
+
+  it('while the plan is unknown the slot is loading: no map, no offer, no plan name', () => {
+    plan('starter'); mockResolved = false;
+    render(<OverviewPageFT2 />);
+    expect(screen.getByTestId('map-content')).toHaveTextContent('Checking your floor…');
+    expect(screen.getByTestId('map-content')).not.toHaveTextContent(/Growth|Upgrade|Available on/);
+    expect(mockCanvas).not.toHaveBeenCalled();
   });
 });
 
@@ -424,7 +513,7 @@ describe('OVLM-C — teaser required-tier metadata derives from AccessDecision, 
     mockTier = 'starter';
     // Deliberately NOT 'growth' — proves the teaser must read this value
     // from the decision rather than assuming Growth unconditionally.
-    mockDecide = () => DENY_TIER_TOO_LOW('scale');
+    mockDecide = denyLive('scale');
     const { rerender } = render(<OverviewPageFT2 />);
 
     expect(mockEmit).toHaveBeenCalledWith('upgrade_prompt.shown', {
@@ -436,8 +525,8 @@ describe('OVLM-C — teaser required-tier metadata derives from AccessDecision, 
     rerender(<OverviewPageFT2 />);
     expect(mockEmit.mock.calls.filter(([event]) => event === 'upgrade_prompt.shown')).toHaveLength(1);
 
-    expect(screen.getByText('Available on Scale')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Upgrade/i }));
+    expect(screen.getByTestId('offer')).toHaveTextContent('Live activity Scale');
+    fireEvent.click(screen.getByTestId('offer'));
     expect(mockEmit).toHaveBeenCalledWith('upgrade_prompt.clicked', {
       featureName: 'Overview live operations map',
       surface: 'overview',

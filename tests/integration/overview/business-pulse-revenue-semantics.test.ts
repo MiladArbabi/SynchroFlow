@@ -304,15 +304,58 @@ describe('OV-DATA-03 revenue_projection_daily semantics', () => {
   it('OV-REV-06 selects today/yesterday from the merchant-local calendar date', async () => {
     const shopId = await createShop('America/New_York');
 
-    await seedRevenueProjectionRows(shopId, [
-      { revenueDate: '2026-03-08', grossRevenue: '90.00' },
-      { revenueDate: '2026-03-09', grossRevenue: '250.00' },
-      { revenueDate: '2026-03-10', grossRevenue: '999.00' },
-    ]);
+    // P6-B C3: Overview adds up the sales; stored daily rows, here deliberately wrong, are not read.
+    for (const [day, unitPrice] of [['2026-03-08', '90.00'], ['2026-03-09', '250.00'], ['2026-03-10', '999.00']]) {
+      await seedRevenueOrder({ shopId, orderCreatedAt: new Date(`${day}T16:00:00.000Z`), unitPrice });
+    }
+    await seedRevenueProjectionRows(shopId, [{ revenueDate: '2026-03-09', grossRevenue: '1.00' }]);
 
     const pulse = await getOverviewPulse(shopId, new Date('2026-03-10T03:30:00.000Z'));
 
     expect(pulse.revenueToday).toBe(250);
     expect(pulse.revenueDeltaVsYesterday).toBe(160);
+  });
+
+  // P6-B C4. An amended order keeps its net revenue in six decimals, in the event that recorded the amendment.
+  async function seedAmendedOrder(shopId: number, at: string, netRevenue: string): Promise<void> {
+    const orderCreatedAt = new Date(at), hash = crypto.randomBytes(32).toString('hex');
+    const { orderId, revenueUnitId } = await seedRevenueOrder({ shopId, orderCreatedAt, unitPrice: '10.00' });
+    await withTenant(shopId, async (trx) => {
+      const { variantId } = await trx('order_revenue_units').where({ lasyncro_revenue_unit_id: revenueUnitId }).first('lasyncro_variant_id as variantId');
+      await trx('orders').where({ lasyncro_order_id: orderId }).update({ shopify_amendment_revision_at: orderCreatedAt, shopify_amendment_revision_hash: hash });
+      await trx('domain_events').insert({ shop_id: shopId, event_type: 'orders/amendment_applied', event_version: 1, event_time: orderCreatedAt,
+        external_event_id: `system:shopify:${hash}:amendment`, event_payload: { id: orderId, variant_financials: [{ variantId, netQuantity: 1, netRevenue }] } });
+    });
+  }
+  const NOW = new Date('2026-09-02T12:00:00.000Z'), TODAY = '2026-09-02T10:00:00.000Z', YESTERDAY = '2026-09-01T10:00:00.000Z';
+  const shown = async (shopId: number) => { const p = await getOverviewPulse(shopId, NOW); return [p.revenueToday, p.revenueDeltaVsYesterday]; };
+  const daily = async (shopId: number) => { await runProjection(shopId); return (await revenueRows(shopId)).map((r) => [r.revenue_date, r.gross_revenue, r.order_count, r.at_risk_revenue]); };
+
+  it.each([
+    ['one sale a day', ['10.004000'], ['9.996000'], [10, 0], ['10.00', '10.00']],
+    ['sales that are rounded only after they are added up', ['5.002000', '5.002000'], ['3.335000', '3.335000', '3.335000'], [10, -0.01], ['10.01', '10.00']],
+    ['a difference that floating point does not give exactly', ['19.900000'], ['19.800000'], [19.9, 0.1], ['19.80', '19.90']],
+  ])('OV-REV-07 a day is rounded to two decimals, and the difference is of those amounts: %s', async (_name, today, yesterday, overview, stored) => {
+    const shopId = await createShop('UTC');
+    for (const amount of today) await seedAmendedOrder(shopId, TODAY, amount);
+    for (const amount of yesterday) await seedAmendedOrder(shopId, YESTERDAY, amount);
+    expect(await shown(shopId)).toEqual(overview);
+    expect((await daily(shopId)).map((row) => row[1])).toEqual(stored);
+  });
+
+  it.each([
+    ['still at risk', [true, true, true], '40.00'],
+    ['no longer at risk', [true, true, false], '0.00'],
+    ['at risk since the last one', [false, false, true], '40.00'],
+  ])('OV-REV-08 a sale counts once, whatever the number of risk snapshots: %s', async (_name, risks, atRisk) => {
+    const shopId = await createShop('UTC');
+    const { orderId } = await seedRevenueOrder({ shopId, orderCreatedAt: new Date(TODAY), unitPrice: '40.00', isAtRisk: risks[0] });
+    await withTenant(shopId, async (trx) => {
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      const first = await trx('order_risk_snapshot').where({ lasyncro_order_id: orderId }).first();
+      for (const [i, is_at_risk] of risks.slice(1).entries()) await trx('order_risk_snapshot').insert({ ...first, aggregate_version: i + 2, is_at_risk });
+    });
+    expect(await shown(shopId)).toEqual([40, 40]);
+    expect(await daily(shopId)).toEqual([['2026-09-02', '40.00', '1', atRisk]]);
   });
 });

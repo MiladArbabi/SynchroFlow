@@ -82,6 +82,8 @@ export type AlertsResponse = {
   meta: {
     total: number;
     status: string;
+    /** D4 — the inbox query hit its row limit, so more alerts may exist. */
+    capped?: boolean;
   };
 };
 

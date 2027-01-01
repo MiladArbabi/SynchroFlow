@@ -28,3 +28,17 @@ it('rejects a readable-by-others evidence file', () => {
   fs.chmodSync(file, 0o644);
   expect(() => parse(args(), env)).toThrow(/EVIDENCE_FILE_UNSAFE/);
 });
+
+it('keeps identity recovery and withheld content behind the same founder authority, one action at a time', () => {
+  const act = (action: string, flag = '--evidence-file', value = file) => [...args().slice(0, 8), '--action', action, flag, value];
+  expect(parse(act('verify-identity'), env)).toMatchObject({ action: 'verify-identity' });
+  expect(parse(act('withheld', '--output-file', '/private/new.json'), env)).toMatchObject({ action: 'withheld', output: '/private/new.json' });
+  for (const action of ['verify-identity', 'withheld']) {
+    const good = action === 'withheld' ? act(action, '--output-file', '/private/new.json') : act(action);
+    expect(() => parse(good, { ...env, PRIVACY_COMPLETION_FOUNDERS: 'other' })).toThrow(/NOT_AUTHORIZED/);
+    expect(() => parse(good, { ...env, PGMIGRATION_USER: 'sf_app' })).toThrow(/NOT_AUTHORIZED/);
+  }
+  expect(() => parse(act('withheld'), env)).toThrow(/NOT_AUTHORIZED/);
+  expect(() => parse(act('verify-identity', '--output-file', '/private/new.json'), env)).toThrow(/NOT_AUTHORIZED/);
+  expect(() => parse(act('erase'), env)).toThrow(/NOT_AUTHORIZED/);
+});

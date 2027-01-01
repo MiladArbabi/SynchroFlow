@@ -15,6 +15,8 @@ import { inspectReceiveJobLine } from 'api-src/services/wms/receiveJob.service';
 import { rebuildInventoryProjectionForVariants } from 'api-src/services/inventory/rebuildInventoryProjection';
 import { recoveryCreditIdentity } from 'api-src/services/wms/receiveHeldRecoveryStow.service';
 import { makeRecoverySyncEligible, provisionLinkedShopifyIntegration, RECOVERY_SYNC_FLAG, withRecoverySyncFlag } from './receive-recovery-sync-eligibility.fixture';
+import { evaluateInventoryConstraint } from 'api-src/services/constraints/evaluators/inventoryConstraintEvaluator';
+import { projectOrderConstraints } from 'api-src/projections/orderConstraintProjection';
 import { issueTestToken } from '../../unit/helpers/auth';
 
 /**
@@ -832,5 +834,30 @@ describe('GH1305 S3A — structural Receive recovery destination', () => {
     expect([confirmation.status, confirmation.body.code]).toEqual([409, 'STOW_DESTINATION_STRUCTURAL']);
     expect(await snapshot(j)).toEqual(before);
     expect(mockSyncStowedQuantityToShopify).not.toHaveBeenCalled();
+  });
+
+  // MAP-05 P5-B S4: the figure beside a blocked order follows the same rules as re_stow for held units.
+  it('P5B-S4 — a held unit is recoverable until its recovery Stow exists, only while Shopify can receive the credit', async () => {
+    const j = await heldJob(shopA, 2);
+    await withTenant(shopA.shopId, async (trx) => {
+      const now = new Date(), orderId = crypto.randomUUID();
+      const { lasyncro_product_id } = await trx('variants').where({ lasyncro_variant_id: j.variantId }).first('lasyncro_product_id');
+      await trx('orders').insert({ lasyncro_order_id: orderId, shop_id: shopA.shopId, aggregate_version: 1, payment_state: 'paid', currency: 'USD', total_price: '10.00', subtotal_price: '10.00', total_tax: '0.00', order_created_at: now, order_updated_at: now, created_at: now, updated_at: now });
+      await trx('order_revenue_units').insert({ lasyncro_revenue_unit_id: crypto.randomUUID(), lasyncro_order_id: orderId, lasyncro_product_id, lasyncro_variant_id: j.variantId, title: 'Held item', quantity: 50, fulfilled_quantity: 0, unit_price: '10.00', line_total: '500.00', estimated_unit_cost: '1.00' });
+      await trx.raw(`SET LOCAL "synchroflow.projection" = 'true'`);
+      await trx('order_fulfillment_status').insert({ lasyncro_fulfillment_id: crypto.randomUUID(), lasyncro_order_id: orderId, status: 'pending', status_updated_at: now, created_at: now, updated_at: now });
+      await projectOrderConstraints(trx, orderId, shopA.shopId, 1, now, await evaluateInventoryConstraint(trx, orderId, shopA.shopId));
+    });
+    const units = async () => {
+      const res = await request(app).get('/api/v1/wms/recoverable-shortages').set(auth(shopA.token));
+      expect(res.status).toBe(200);
+      return res.body.items.find((item: any) => item.variant_id === j.variantId)?.recoverable_units ?? null;
+    };
+    const before = await snapshot(j);
+    expect(await units()).toBe(2);
+    await withRecoverySyncFlag(undefined, async () => { expect(await units()).toBeNull(); });
+    expect(await snapshot(j)).toEqual(before);
+    await reStow(j, 0);
+    expect(await units()).toBe(1);
   });
 });

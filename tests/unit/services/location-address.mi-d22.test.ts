@@ -5,6 +5,7 @@
 import {
   formatLocationAddress,
   isAddressScannable,
+  locationLabelState,
   locationScanIdentity,
   suggestChildPositionCode,
   type AddressableLocation,
@@ -69,7 +70,9 @@ describe('scan identity (MI-D24 / MI-D25)', () => {
 describe('suggestChildPositionCode (MI-D22 canonical suggestion)', () => {
   it('suggests the canonical bin segment under the parent address, skipping used identities', () => {
     const used = [...ALL, loc('X', 'ROOT', 'bin', 'A-01-PICK-02-B-01')];
-    expect(suggestChildPositionCode('PICK-02', used)).toBe('A-01-PICK-02-B-02');
+    // Release D slice 1 (A5): B-02 already answers to A-01-PICK-02-B-02, and the
+    // server refuses a second location with that name. The suggestion was -B-02.
+    expect(suggestChildPositionCode('PICK-02', used)).toBe('A-01-PICK-02-B-03');
     expect(suggestChildPositionCode('PICK-02', [WH, AISLE, SHELF])).toBe('A-01-PICK-02-B-01');
   });
 
@@ -77,5 +80,28 @@ describe('suggestChildPositionCode (MI-D22 canonical suggestion)', () => {
     const prefixed = [WH, AISLE, loc('A-01-PICK-02', 'A-01')];
     expect(suggestChildPositionCode('A-01-PICK-02', prefixed)).toBe('A-01-PICK-02-B-01');
     expect(suggestChildPositionCode('RACK-A', [WH, AISLE, loc('RACK-A', 'ROOT')])).toBe('RACK-A-B-01');
+  });
+});
+
+describe('suggestChildPositionCode (Release D slice 1)', () => {
+  it('skips a name that is already another location’s address', () => {
+    // B-01 beneath PICK-02 answers to A-01-PICK-02-B-01, so that name is taken.
+    expect(suggestChildPositionCode('PICK-02', [WH, AISLE, SHELF, loc('B-01', 'PICK-02')])).toBe('A-01-PICK-02-B-02');
+  });
+});
+
+describe('locationLabelState (Release D slice 2)', () => {
+  it('compares the address on the last generated label with the address now', () => {
+    const at = '2026-12-01T10:00:00Z';
+    expect(locationLabelState({ label_address: null, last_printed_at: null }, 'A-1')).toBe('not_generated');
+    expect(locationLabelState({ label_address: 'A-1', last_printed_at: at }, 'A-1')).toBe('current');
+    expect(locationLabelState({ label_address: 'A-2', last_printed_at: at }, 'A-1')).toBe('reprint');
+    expect(locationLabelState({ label_address: 'a-1', last_printed_at: at }, 'A-1')).toBe('reprint');
+    // From before addresses were recorded: the label still carries a code or override.
+    expect(locationLabelState({ label_address: null, last_printed_at: at }, 'A-1')).toBe('reprint');
+  });
+  it('a suggested code skips an address that another location’s last label carries', () => {
+    const moved = { ...loc('X-9', 'ROOT'), label_address: 'A-01-PICK-02-B-01' };
+    expect(suggestChildPositionCode('PICK-02', [WH, AISLE, SHELF, moved])).toBe('A-01-PICK-02-B-02');
   });
 });

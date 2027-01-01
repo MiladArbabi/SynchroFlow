@@ -161,3 +161,47 @@ describe('MAP-02 11.7: stations show no invented levels', () => {
     expect(screen.getByLabelText('Number of shelves')).toBeInTheDocument();
   });
 });
+
+describe('the shelf count is never lost without a word', () => {
+  const open = (onUpdateZone = jest.fn().mockResolvedValue(undefined)) => {
+    const view = render(<CanvasEditor zones={[rack]} warehouseRoot={warehouse} allZones={[warehouse, rack, level2]} onUpdateZone={onUpdateZone} />);
+    select(view.container, 'RACK-A');
+    return { view, onUpdateZone };
+  };
+  const field = () => screen.getByRole('spinbutton', { name: 'Number of shelves' });
+  const type = (value: string) => fireEvent.change(field(), { target: { value } });
+  const close = () => fireEvent.click(screen.getByRole('button', { name: /close/i }));
+
+  it('offers Save and Revert only while changed; Revert sends nothing', () => {
+    const { onUpdateZone } = open();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    type('4');
+    fireEvent.click(screen.getByRole('button', { name: 'Revert shelves' }));
+    expect(field()).toHaveValue(3);
+    expect(onUpdateZone).not.toHaveBeenCalled();
+  });
+  it('Save uses the existing save, and says Saved only once it succeeded', async () => {
+    const { onUpdateZone } = open();
+    type('4');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.queryByText('Saved')).toBeNull();
+    expect(onUpdateZone).toHaveBeenCalledWith('RACK-A', { rack_levels: 4 });
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
+  });
+  it('closing the inspector saves a valid number', () => {
+    const { onUpdateZone } = open();
+    type('5'); close();
+    expect(onUpdateZone).toHaveBeenCalledWith('RACK-A', { rack_levels: 5 });
+  });
+  it('closing the inspector with an invalid number saves nothing and says so', () => {
+    const { onUpdateZone } = open();
+    type('99'); close();
+    expect(onUpdateZone).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('RACK-A: the shelf count was not saved.');
+  });
+  it('a refusal after the inspector closed is reported', async () => {
+    open(jest.fn().mockRejectedValue(new Error('occupied')));
+    type('1'); close();
+    await waitFor(() => expect(document.body.textContent).toContain('The change was not saved.'));
+  });
+});

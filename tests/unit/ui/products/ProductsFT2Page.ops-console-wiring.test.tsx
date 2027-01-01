@@ -32,18 +32,14 @@ function SetConsole() {
   </>;
 }
 
-it.each([[4, '4'], [undefined, 'Unknown']] as const)('Stock keeps its own Totals toggle across shell changes (not received: %s)', (noInventory, expected) => {
+it.each([[4, '4'], [undefined, 'Unavailable']] as const)('the inventory Pulse withdraws for the Ops Console and returns (not received: %s)', (noInventory, expected) => {
   mockSummary.mockReturnValue({ inventoryState: { onHandUnits: 9 }, sellability: { blockedReasons: { noInventory } } });
   renderWithProviders(<ConfigProvider><SetConsole /><ProductsFT2Page /></ConfigProvider>);
-  const toggle = screen.getByRole('button', { name: 'Totals' });
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(toggle);
-  for (const action of ['open console', 'close console']) {
-    fireEvent.click(screen.getByText(action));
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('Items not received').parentElement).toHaveTextContent(expected);
-    expect(within(screen.getByRole('region', { name: 'Stock items' })).queryByRole('button', { name: /console/i })).toBeNull();
-  }
-  fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const list = screen.getByRole('region', { name: 'Stock items' });
+  fireEvent.click(screen.getByText('open console'));
+  expect(screen.queryByRole('region', { name: 'Inventory state' })).toBeNull();
+  expect(screen.getByRole('region', { name: 'Stock items' })).toBe(list);
+  fireEvent.click(screen.getByText('close console'));
+  expect(screen.getByText('Items not received').parentElement).toHaveTextContent(expected);
+  expect(within(list).queryByRole('button', { name: /console/i })).toBeNull();
 });

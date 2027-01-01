@@ -53,7 +53,7 @@ const LIGHT = {
   'space-2': '#1C2740',
   'space-3': '#243050',
   'space-4': '#2E3D62',
-  'space-azure': '#1FA8FF',
+  'space-azure': '#0B84D8', //   3.2:1 or more on the map floor, shelves and surface (P6-9); the dark value fails in light
 
   // ── Pulse severity — live risk/status metrics (playbook §18) ─
   'critical-ink': '#E5484D',
@@ -191,6 +191,15 @@ export const ZONE_CHANNELS: Record<TokenMode, Record<string, string>> = {
  * carry no meaning of their own; status, destination and stock colours stay the only signals on the map.
  */
 const mapMix = (share: number, base: string) => `color-mix(in srgb, rgb(var(--zone-storage)) ${share}%, var(--${base}))`;
+/** P6-A: cartons and stock bins on the map have the brown of real cardboard, the same in both themes. Not a signal: duller than any status colour. */
+const CARDBOARD = {
+  'map-parcel': '#B48A60',
+  'map-parcel-2': '#94694A',
+  'map-parcel-top': '#CBA57C',
+  'map-parcel-in': '#80593D',
+  'map-parcel-tape': '#694830',
+} as const;
+
 export const MAP_SURFACES: Record<TokenMode, Record<string, string>> = {
   light: {
     'map-top': mapMix(7, 'surface'),
@@ -207,10 +216,7 @@ export const MAP_SURFACES: Record<TokenMode, Record<string, string>> = {
     'map-line': mapMix(24, 'bg-2'),
     'map-screen': mapMix(12, 'surface'),
     'map-tag': 'var(--surface)',
-    'map-parcel': 'color-mix(in srgb, var(--map-post) 82%, var(--surface))',
-    'map-parcel-2': 'var(--map-post)',
-    'map-parcel-top': 'color-mix(in srgb, var(--map-post) 62%, var(--surface))',
-    'map-parcel-tape': 'var(--surface)',
+    ...CARDBOARD,
     'map-shadow': 'rgba(0,0,0,0.08)',
     // The 2D plan (MAP-02 Package 4): outlines, marks, tops and the metre grid.
     'plan-line': 'var(--map-edge-2)',
@@ -235,10 +241,7 @@ export const MAP_SURFACES: Record<TokenMode, Record<string, string>> = {
     'map-line': mapMix(40, 'bg-2'),
     'map-screen': mapMix(16, 'bg'),
     'map-tag': 'var(--ink-2)',
-    'map-parcel': 'color-mix(in srgb, var(--ink) 78%, var(--bg))',
-    'map-parcel-2': 'color-mix(in srgb, var(--ink) 62%, var(--bg))',
-    'map-parcel-top': 'var(--ink)',
-    'map-parcel-tape': 'var(--bg)',
+    ...CARDBOARD,
     'map-shadow': 'rgba(0,0,0,0.24)',
     'plan-line': 'var(--ink-3)',
     'plan-area': 'var(--map-edge)',

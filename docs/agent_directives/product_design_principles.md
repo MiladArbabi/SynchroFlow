@@ -1,7 +1,7 @@
 # Product Design Principles
 
-- **Version:** 1.3. **Ratified by the owner 2026-12-24, adding CONTEXT-VISUAL-01.**
-- **Previous baseline:** v1.2, accepted by the owner 2026-12-24, adding the canonical product vocabulary and SCAN-UX-01; v1.1, accepted by the owner 2026-12-22, from the owner-ratified governance improvements; v1.0 ratified by Milad 2026-12-04 (`SF-PRODUCT-DESIGN-PRINCIPLES-001`, `SF-SELF-SERVICE-HELP-AUDIT-001`), with the dated owner directions below.
+- **Version:** 1.4. **Adds SMB-LANGUAGE-01 (2026-12-27): requirement and the release wording approved by the owner.**
+- **Previous baseline:** v1.3, ratified by the owner 2026-12-24, adding CONTEXT-VISUAL-01; v1.2, accepted by the owner 2026-12-24, adding the canonical product vocabulary and SCAN-UX-01; v1.1, accepted by the owner 2026-12-22, from the owner-ratified governance improvements; v1.0 ratified by Milad 2026-12-04 (`SF-PRODUCT-DESIGN-PRINCIPLES-001`, `SF-SELF-SERVICE-HELP-AUDIT-001`), with the dated owner directions below.
 - **Scope:** Product workshops, material workflow and UX decisions, acceptance criteria and relevant verification across LaSyncro.
 - **Execution governance:** [Engineering workflow](engineering_workflow.md) and [agent operation guidelines](agent_operation_guidelines.md) retain their authority over execution, safety, evidence and approvals. This directive supplies the product design criteria; it grants no implementation or release authorization.
 
@@ -40,6 +40,18 @@ Binding principles:
 - **Accessible hover or tap explanations** where beneficial.
 - **No technical identifier or route renaming.** This vocabulary governs what merchants read, not code, data or addresses.
 
+### SMB-LANGUAGE-01 — words a small merchant understands — requirement and release wording owner approved 2026-12-27
+
+Everything a merchant or operator reads uses the everyday words of a small or medium-sized shop: labels, statuses, reasons, alerts, errors and Help.
+
+- **Name the situation, not the mechanism.** "Out of Stock", not "inventory constraint" or "oversell".
+- **Say what happened, why it matters and what to do next.** Leave out what the reader does not need.
+- **No internal terms:** constraint, projection, reconciliation, allocation, exception codes, raw status values.
+- **One meaning per word,** using the vocabulary above, on every device.
+- **Be exact about what is promised.** For an order that can be released (wording owner approved 2026-12-27): "Ready to release. Stock is checked and set aside when released."
+
+New and changed wording MUST meet this rule. Existing wording is corrected when its screen or message is next changed.
+
 ## Mandatory design principles
 
 1. **Low cognitive load.** Show the information and decisions needed for the current task; keep internal complexity out of the operator's path.
@@ -77,31 +89,45 @@ Apply these rules within the existing workshop and acceptance criteria. They int
 - **Responsive through existing patterns.** Reuse the established breakpoints and list/detail behaviour in the [modules UX playbook](../playbooks/modules-ux-playbook.md), including its surface-specific scrolling contracts.
 - **Accessibility takes precedence.** Never shrink text or targets, clip or hide content, or break zoom, keyboard, focus or screen-reader use to achieve symmetry or avoid scrolling.
 
+## MOBILE-UX-01 — responsive operational workspaces
+
+Measure the space available to the task, including navigation, safe areas and the keyboard. Use the existing module breakpoints. At narrow widths show one working area at a time. Keep the current selection, filters, progress and return point when switching. Keep the next action visible or within easy reach.
+
+Let the whole page scroll: a mobile workspace grows with its content and neither lists nor Pulse containers scroll on their own (mobile scroll rule, UX-CONSISTENCY-01). Let labels wrap and reflow columns into labelled rows. Avoid horizontal scrolling for lists and nested scroll areas. Preserve intentional spatial navigation for maps and independent lanes on wide boards. Keep controls at least 44 × 44 CSS pixels on touch screens, with readable labels, visible focus and a logical keyboard order. Never conceal a necessary action to fit the screen.
+
+Check first use, long names, many rows, errors, retries and return from details on a phone and at both sides of the layout breakpoint. Test light and dark themes, zoom and keyboard operation. Verify the last row, the primary action and the result of a selection by interaction.
+
 ## Binding rule — canonical component reuse
 
 Ratified 2026-12-09 (SF-S8-FIND-REPLACEMENT-001). This is a binding rule, not
 a preference: it applies to every new or reworked surface and is verified in
 review alongside principles 5 and 8.
 
-- **Never hand-build a surface a canonical component already owns.** Shells,
-  controls and inputs come from the shared library; a native MUI primitive is
-  used only where no canonical equivalent exists.
+- **Reuse rule:** UX-CONSISTENCY-01 (engineering workflow). A native MUI
+  primitive is used only where no canonical equivalent exists.
 - **The canonical set, by purpose:**
   | Purpose | Use |
   |---|---|
   | Entity/task modal shell | `EntityDetailModal` (`@lasyncro/shared/ui`) — header, subtitle, body, `footerActions`, and `entityId: null` to suspend |
   | Confirming an irreversible step | `DecisionConfirmationModal` |
-  | Buttons and text actions | `ActionButton` / `TextLink` |
+  | Buttons and text actions | `ActionButton` (`@lasyncro/shared/ui`; `@lasyncro/problem-center` still exports it) / `TextLink` |
+  | Message inside a surface | `InlineNotice` (`@lasyncro/shared/ui`) |
+  | Consent or single checkbox | `CheckField` (`@lasyncro/shared/ui`) |
+  | Choosing bins for a count | `BinPicker` (`modules/wms/src/ui/components`) |
   | Scanner input | `ScannerField` (`modules/wms/src/ui/components`) |
   | Warehouse spatial presentation | `IsometricCanvas`, with its own selection, pulse and `destinationHighlight` grammar |
   | Filter chips | `FilterChipGroup` |
+  | Searching a list | `ListSearchField` |
+  | Paging a list | `ListPagination` |
+  | Filter or sort on a phone | `CompactSelect` |
+  | Comparable metrics | `MetricGrid` |
+  | Short state label | `StatusPill` |
 - **Reusing the shell does not relax behavioural guarantees.** Focus order,
   suspension, and close/dismiss guards for pending or uncertain operations are
   preserved exactly when a surface migrates onto a canonical component. A
   pending consequential operation stays undismissable.
-- **A bespoke variant needs a recorded reason.** If the canonical component
-  genuinely cannot express the need, extend it rather than forking it, and
-  record why in the issue contract.
+- **A bespoke variant** is extended from the canonical component rather than
+  forked, with the reason recorded in the issue contract.
 - **Semantic treatments are reused, not re-invented.** For example a confirmed
   spatial target takes `IsometricCanvas`'s existing green `destinationHighlight`
   tone rather than a new colour.

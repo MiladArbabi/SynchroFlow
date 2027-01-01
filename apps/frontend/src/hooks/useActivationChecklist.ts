@@ -345,7 +345,7 @@ export function buildFirstEntrySetupItems(
 
   const map: ChecklistItem = {
     key: FIRST_ENTRY_MAP_KEY,
-    label: 'Map warehouse basics',
+    label: 'Map warehouse',
     complete: zonesConfigured === true,
     subtitle: 'Define where stock lives and work happens.',
     action: externalLocationMapped === true

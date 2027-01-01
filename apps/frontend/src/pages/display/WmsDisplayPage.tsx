@@ -6,7 +6,7 @@
 // 4-slot rotation × 20s = 80s full cycle.
 // Capacity strip pinned across all slots.
 //
-// Slot 1 — Team Performance (UPH · Required · Standard · progress · CPT)
+// Slot 1 — Team Performance (measured UPH · carrier cutoff · progress)
 // Slot 2 — Pipeline Velocity (stage bars + latency)
 // Slot 3 — Exception Top-5 (SKU only, no operator names)
 // Slot 4 — 3D Warehouse Map (IsometricCanvas, 4-angle orbit × 10s)
@@ -26,26 +26,15 @@ import axios from 'axios';
 import { Clock, AlertTriangle } from 'lucide-react';
 import { IsometricCanvas } from '@lasyncro/shared/ui';
 import type { WarehouseZone } from '@lasyncro/shared/ui';
+import { dailyCutoffCopy } from '../wms/analyticsV1Model';
+import type { LiveCapacity } from '../wms/useWmsAnalytics';
 
 const displayAxios = axios.create({ baseURL: '' });
 
 // ─── TYPES ────────────────────────────────────────────────────
 
 type DisplayData = {
-  live: {
-    pipeline: { awaiting_pick: number; picking: number; packing: number; ship_ready: number; shipped: number };
-    operators_on_shift: number;
-    cpt_local: string | null;
-    hours_to_cpt: number | null;
-    live_uph: number | null;
-    required_uph: number | null;
-    standard_uph: number | null;
-    on_track: 'green' | 'amber' | 'red' | null;
-    shipped_today: number;
-    shipped_via_wms: number;
-    shipped_via_legacy: number;
-    unfulfilled_orders: number;
-  };
+  live: LiveCapacity;
   pipeline: {
     stages: {
       released_to_picking_s: number | null;
@@ -93,15 +82,6 @@ function fmtHours(h: number | null): string {
   return `${h.toFixed(1)}h`;
 }
 
-function fmtCpt(cptLocal: string | null, hoursToCpt: number | null): string {
-  if (!cptLocal) return '';
-  const label = cptLocal.slice(0, 5);
-  if (hoursToCpt == null || hoursToCpt <= 0) return `${label} (passed)`;
-  const h = Math.floor(hoursToCpt);
-  const m = Math.round((hoursToCpt - h) * 60);
-  return h > 0 ? `${h}h ${m}m to ${label}` : `${m}m to ${label}`;
-}
-
 // ─── SHARED DISPLAY COMPONENTS ────────────────────────────────
 
 function SlotLabel({ children }: { children: React.ReactNode }) {
@@ -129,11 +109,7 @@ function BigStat({ label, value, color }: { label: string; value: string; color?
 
 function CapacityStrip({ live }: { live: DisplayData['live'] | undefined }) {
   const theme = useTheme();
-  const onTrackColor =
-    live?.on_track === 'green' ? theme.palette.success.main :
-    live?.on_track === 'amber' ? theme.palette.warning.main :
-    live?.on_track === 'red' ? theme.palette.error.main :
-    'rgba(255,255,255,0.3)';
+  const cutoff = live ? dailyCutoffCopy(live) : null;
 
   return (
     <Box sx={{
@@ -145,11 +121,11 @@ function CapacityStrip({ live }: { live: DisplayData['live'] | undefined }) {
       {/* PIPELINE */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
         {[
-          { label: 'Awaiting', val: live?.pipeline.awaiting_pick ?? 0 },
-          { label: 'Picking', val: live?.pipeline.picking ?? 0 },
-          { label: 'Packing', val: live?.pipeline.packing ?? 0 },
-          { label: 'Ship-ready', val: live?.pipeline.ship_ready ?? 0 },
-          { label: 'Shipped', val: live?.shipped_today ?? 0, accent: true },
+          { label: 'Awaiting', val: live?.pipeline.awaiting_pick ?? '—' },
+          { label: 'Picking', val: live?.pipeline.picking ?? '—' },
+          { label: 'Packing', val: live?.pipeline.packing ?? '—' },
+          { label: 'Ship-ready', val: live?.pipeline.ship_ready ?? '—' },
+          { label: 'Shipped today', val: live?.shipped_via_wms ?? '—', accent: true },
         ].map((s, i) => (
           <Box key={s.label} sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
             {i > 0 && <Typography sx={{ color: 'rgba(255,255,255,0.2)', fontSize: 20 }}>→</Typography>}
@@ -169,30 +145,18 @@ function CapacityStrip({ live }: { live: DisplayData['live'] | undefined }) {
         {/* OPERATORS */}
         <Box sx={{ textAlign: 'center' }}>
           <Typography sx={{ fontSize: 28, fontWeight: 700, color: 'white', lineHeight: 1 }}>
-            {live?.operators_on_shift ?? 0}
+            {live?.operators_on_shift ?? '—'}
           </Typography>
           <Typography sx={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
             On shift
           </Typography>
         </Box>
 
-        {/* CPT */}
-        {live?.cpt_local && (
+        {/* The cutoff and the time left; never whether the work will make it. */}
+        {cutoff && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Clock size={16} color="rgba(255,255,255,0.4)" />
-            <Typography sx={{ fontSize: 16, fontWeight: 600, color: live?.on_track === 'red' ? theme.palette.error.main : 'rgba(255,255,255,0.7)' }}>
-              {fmtCpt(live.cpt_local, live.hours_to_cpt)}
-            </Typography>
-          </Box>
-        )}
-
-        {/* ON-TRACK SIGNAL */}
-        {live?.on_track && (
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 0.75, borderRadius: '20px', bgcolor: `${onTrackColor}20`, border: `1px solid ${onTrackColor}50` }}>
-            <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: onTrackColor }} />
-            <Typography sx={{ fontSize: 14, fontWeight: 700, color: onTrackColor }}>
-              {live.on_track === 'green' ? 'On track' : live.on_track === 'amber' ? 'At risk' : 'Behind'}
-            </Typography>
+            <Typography sx={{ fontSize: 16, fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>{cutoff}</Typography>
           </Box>
         )}
       </Box>
@@ -204,34 +168,28 @@ function CapacityStrip({ live }: { live: DisplayData['live'] | undefined }) {
 
 function Slot1TeamPerformance({ live }: { live: DisplayData['live'] | undefined }) {
   const theme = useTheme();
-  const uphColor =
-    live?.on_track === 'green' ? theme.palette.success.main :
-    live?.on_track === 'amber' ? theme.palette.warning.main :
-    live?.on_track === 'red' ? theme.palette.error.main :
-    'white';
-
-  const total = (live?.unfulfilled_orders ?? 0) + (live?.shipped_today ?? 0);
-  const shipped = live?.shipped_today ?? 0;
-  const pct = total > 0 ? Math.round((shipped / total) * 100) : 0;
+  // Packed orders only: those that left today against those and the ones waiting for the carrier. An order partly on its way counts once, as departed.
+  const departed = live?.shipped_via_wms ?? null, waiting = live?.awaiting_handover ?? null;
+  const known = departed !== null && waiting !== null;
+  const pct = known && departed + waiting > 0 ? Math.round((departed / (departed + waiting)) * 100) : 0;
 
   return (
     <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
       <SlotLabel>Team Performance</SlotLabel>
 
-      {/* UPH TRIO */}
+      {/* TWO MEASURED RATES — no required rate: nobody has counted the units still to pick */}
       <Box sx={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
-        <BigStat label={live?.live_uph != null ? 'Live UPH' : 'UPH · 30d'} value={live?.live_uph != null ? String(live.live_uph) : (live?.standard_uph != null ? String(live.standard_uph) : '—')} color={uphColor} />
-        <BigStat label="Required" value={live?.required_uph != null ? String(live.required_uph) : '—'} color="rgba(255,255,255,0.5)" />
-        <BigStat label="30d Baseline" value={live?.standard_uph != null ? String(live.standard_uph) : '—'} color="rgba(255,255,255,0.3)" />
+        <BigStat label="Units per picker, last 60 min" value={live?.live_uph != null ? String(live.live_uph) : '—'} color="white" />
+        <BigStat label="Units per picking hour, 30 days" value={live?.standard_uph != null ? String(live.standard_uph) : '—'} color="rgba(255,255,255,0.5)" />
       </Box>
 
       {/* PROGRESS BAR */}
       <Box sx={{ width: '60%', maxWidth: 600 }}>
         <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
-          <Typography sx={{ fontSize: 14, color: 'rgba(255,255,255,0.5)' }}>Orders shipped today</Typography>
-          <Typography sx={{ fontSize: 14, fontWeight: 700, color: 'white' }}>{shipped} of {total}</Typography>
+          <Typography sx={{ fontSize: 14, color: 'rgba(255,255,255,0.5)' }}>Packed orders dispatched today</Typography>
+          <Typography sx={{ fontSize: 14, fontWeight: 700, color: 'white' }}>{known ? `${departed} departed · ${waiting} awaiting handover` : '—'}</Typography>
         </Box>
-        <Box sx={{ height: 12, borderRadius: 6, bgcolor: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
+        <Box {...(known ? { role: 'progressbar', 'aria-label': 'Packed orders dispatched today', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct } : {})} sx={{ height: 12, borderRadius: 6, bgcolor: 'rgba(255,255,255,0.1)', overflow: 'hidden' }}>
           <Box sx={{ height: '100%', width: `${pct}%`, borderRadius: 6, bgcolor: theme.palette.success.main, transition: 'width 1s ease' }} />
         </Box>
       </Box>
@@ -379,7 +337,8 @@ function Slot4WarehouseMap({ zones }: { zones: WarehouseZone[] }) {
       <Box sx={{ px: 6, pt: 3, flexShrink: 0 }}>
         <SlotLabel>Warehouse Map</SlotLabel>
       </Box>
-      <Box sx={{
+      {/* This page is always dark; the map takes its colours from the scheme around it. */}
+      <Box data-color-scheme="dark" sx={{
         flex: 1, overflow: 'hidden',
         transition: 'opacity 0.8s ease',
       }}>

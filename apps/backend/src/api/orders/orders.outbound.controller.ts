@@ -3,6 +3,8 @@
 import { Request, Response } from 'express';
 import { withTenant } from '@lasyncro/backend-core/db.js';
 import {
+  PERIOD_UNAVAILABLE,
+  outboundPeriodBounds,
   PERIODS,
   STATES,
   likeContains,
@@ -28,7 +30,7 @@ import {
  *
  * MEMBERSHIP
  * - packed, partially_shipped or shipped with a packed/shipped timestamp.
- * - shipped → cancelled historical membership is deferred (not handled here).
+ * - cancelled only when a shipment physically left (shipped_at).
  *
  * TRACKING
  * - order_shipment_tracking may carry several rows per order. Only the latest
@@ -42,6 +44,7 @@ import {
  * - period (week | month | all) bounds shipped_at (packed_at before dispatch) in the SHOP timezone
  *   (shops.timezone): week starts Monday 00:00 local, month starts on the
  *   first local calendar day 00:00. No rolling windows, never fulfilled_at.
+ *   Without a usable timezone the answer says so (period_unavailable) and gives no figures.
  * - state (all | ready_to_dispatch | partially_dispatched | needs_action |
  *   missing_tracking | in_transit | delivered)
  *   and q are ledger working-set filters. States are not mutually exclusive.
@@ -109,21 +112,23 @@ export const httpGetOutboundOrders = async (
     const membersSql = outboundMembersSql(period, true);
     const ledgerWhere = outboundLedgerWhere(state, q);
 
-    const bindings = { shopId, like: likeContains(q), limit, offset };
-
-    const { rows, total, summary } = await withTenant(shopId, async (trx) => {
+    const result = await withTenant(shopId, async (trx) => {
+      const shop = await trx('shops').where({ id: shopId }).first('timezone');
+      const bounds = outboundPeriodBounds(period, shop?.timezone ?? null);
+      if (bounds === 'unavailable') return null;
+      const bindings = { shopId, like: likeContains(q), limit, offset, ...bounds };
       const summaryResult = await trx.raw(
         `
         WITH m AS (${membersSql})
         SELECT
           COUNT(*)::int AS outbound_count,
           COUNT(*) FILTER (WHERE m.dispatch_status <> 'packed')::int AS dispatched_count,
-          COUNT(*) FILTER (WHERE m.dispatch_status = 'shipped')::int AS shipped_count,
+          COUNT(*) FILTER (WHERE m.dispatch_status IN ('shipped', 'cancelled'))::int AS shipped_count,
           COUNT(*) FILTER (WHERE m.dispatch_status <> 'packed' AND NOT m.missing_tracking)::int AS with_tracking_count,
           COUNT(*) FILTER (WHERE m.dispatch_status <> 'packed' AND m.missing_tracking)::int AS missing_tracking_count,
           COUNT(*) FILTER (WHERE m.dispatch_status <> 'packed' AND m.tracking_monitoring = 'monitored')::int AS monitored_count,
           AVG(EXTRACT(EPOCH FROM (m.shipped_at - m.order_created_at)) / 3600.0)
-            FILTER (WHERE m.dispatch_status = 'shipped' AND m.order_created_at IS NOT NULL) AS avg_time_to_ship_hours
+            FILTER (WHERE m.dispatch_status IN ('shipped', 'cancelled') AND m.order_created_at IS NOT NULL) AS avg_time_to_ship_hours
         FROM m
         `,
         bindings
@@ -145,6 +150,7 @@ export const httpGetOutboundOrders = async (
           m.external_order_id,
           m.shipped_at,
           m.dispatch_status,
+          m.order_cancelled,
           m.dispatch_readiness,
           m.departed_count,
           m.parcels,
@@ -191,6 +197,12 @@ export const httpGetOutboundOrders = async (
         },
       };
     });
+
+    // MAP-05 P6-B C2: which orders are in the period cannot be known without the shop's timezone. "All" still answers.
+    if (!result) {
+      return res.status(200).json({ orders: [], total: null, page, limit, state, period, summary: null, period_unavailable: PERIOD_UNAVAILABLE });
+    }
+    const { rows, total, summary } = result;
 
     return res.status(200).json({
       orders: rows,

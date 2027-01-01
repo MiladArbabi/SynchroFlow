@@ -124,7 +124,7 @@ describe('MI-D10 / MI-D12 — compact, ephemeral hover previews', () => {
     expect(p.table).toBeUndefined();
     expect(p.preview!.length).toBeLessThanOrEqual(3);
     expect(p.preview!.map((r) => r.label)).toEqual(['Blue Mug · Large', 'Teapot']);
-    expect(p.rows).toEqual([{ label: 'On hand', value: '8' }, { label: 'Available', value: '6' }]);
+    expect(p.rows).toEqual([{ label: 'On hand', value: '8 units' }, { label: 'Available', value: '6 units' }]);
   });
   it('put matching products first while searching', () => {
     expect(pulses(null, 'teapot')['BIN-A'].preview![0].label).toBe('Teapot');
@@ -134,7 +134,7 @@ describe('MI-D10 / MI-D12 — compact, ephemeral hover previews', () => {
     expect(pulses('BIN-A')['BIN-B']).toBeDefined();
   });
   it('say unknown when a placed bin has no stock record (absence is not zero)', () => {
-    expect(pulses(null)['BIN-C'].rows).toEqual([{ label: 'Stock', value: 'Unknown' }]);
+    expect(pulses(null)['BIN-C'].rows).toEqual([{ label: 'Stock', value: 'No stock record' }]);
   });
   it('without stock data, no previews at all', () => {
     expect(floorPlanningHoverPulses(zones, undefined, { selectedCode: null, query: null })).toEqual({});

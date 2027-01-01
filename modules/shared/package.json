@@ -16,6 +16,10 @@
       "types": "./dist/activation/index.d.ts",
       "default": "./dist/activation/index.js"
     },
+    "./ui/pageFrame": {
+      "types": "./dist/ui/pageFrame.d.ts",
+      "default": "./dist/ui/pageFrame.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "default": "./dist/ui/index.js"

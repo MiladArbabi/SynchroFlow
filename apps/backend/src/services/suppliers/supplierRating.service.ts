@@ -13,7 +13,7 @@
 // It is sourced from receive_exceptions and recomputed separately
 // after closeReceiveJob via recomputeSupplierDefectRate (Issue 004).
 //
-// avg_delivery_days: mean of (actual - expected) in days across received POs.
+// avg_delivery_days: mean of (actual - expected) in days across complete, dated POs.
 //   Negative = early. Positive = late.
 
 import { Knex } from 'knex';
@@ -33,9 +33,10 @@ export async function recomputeSupplierRating(
     })
     .where({ 'po.supplier_id': supplierId, 'po.shop_id': shopId })
     .whereIn('po.status', ['received', 'partially_received'])
-    .groupBy('po.id', 'po.expected_delivery_date', 'po.actual_delivery_date')
+    .groupBy('po.id', 'po.status', 'po.expected_delivery_date', 'po.actual_delivery_date')
     .select(
       'po.id',
+      'po.status',
       'po.expected_delivery_date',
       'po.actual_delivery_date',
       (trx as any).raw('COALESCE(SUM(li.quantity_ordered), 0) as total_ordered'),
@@ -44,34 +45,32 @@ export async function recomputeSupplierRating(
 
   if (pos.length === 0) return;
 
-  const onTimeCount = pos.filter((p: any) =>
-    p.actual_delivery_date &&
-    p.expected_delivery_date &&
-    new Date(p.actual_delivery_date) <= new Date(p.expected_delivery_date)
-  ).length;
-
   const totalOrdered = pos.reduce((sum: number, p: any) => sum + Number(p.total_ordered), 0);
   const totalReceived = pos.reduce((sum: number, p: any) => sum + Number(p.total_received), 0);
 
-  const on_time_rate = (onTimeCount / pos.length) * 100;
+  // Release D, D2: only a complete order with both dates can be on time or late.
+  // Without one, both figures are unknown, never 0%. Mirrored by migration 0295.
+  const settled = pos.filter((p: any) => p.status === 'received' && p.actual_delivery_date && p.expected_delivery_date);
+  const on_time_rate = settled.length > 0
+    ? (settled.filter((p: any) => new Date(p.actual_delivery_date) <= new Date(p.expected_delivery_date)).length / settled.length) * 100
+    : null;
   const fill_rate = totalOrdered > 0 ? (totalReceived / totalOrdered) * 100 : null;
 
-  const posWithDates = pos.filter((p: any) => p.actual_delivery_date && p.expected_delivery_date);
   const avg_delivery_days =
-    posWithDates.length > 0
-      ? posWithDates.reduce((sum: number, p: any) => {
+    settled.length > 0
+      ? settled.reduce((sum: number, p: any) => {
           const diff =
             (new Date(p.actual_delivery_date).getTime() -
               new Date(p.expected_delivery_date).getTime()) /
             (1000 * 60 * 60 * 24);
           return sum + diff;
-        }, 0) / posWithDates.length
+        }, 0) / settled.length
       : null;
 
   await (trx as any)('suppliers')
     .where({ id: supplierId, shop_id: shopId })
     .update({
-      on_time_rate: on_time_rate.toFixed(2),
+      on_time_rate: on_time_rate !== null ? on_time_rate.toFixed(2) : null,
       fill_rate: fill_rate !== null ? fill_rate.toFixed(2) : null,
       avg_delivery_days: avg_delivery_days !== null ? avg_delivery_days.toFixed(2) : null,
       updated_at: new Date(),
@@ -83,43 +82,30 @@ export async function recomputeSupplierRating(
  * Called after closeReceiveJob — receive exceptions reflect supplier quality,
  * not fulfilment errors (those live in pick exceptions).
  *
- * defect_rate = (total defective units / total accepted units across received POs) * 100
- * Only counts unresolved 'defect' exceptions — packaging_damage etc. excluded.
+ * defect_rate = defective units / all delivered units (accepted, rejected and held).
+ * Release D, D2: a resolved defect was still delivered defective, so it counts.
+ * A superseded one was a miscount (S8-C5 Recount) and does not. Only finished
+ * lines count; packaging_damage etc. are not defects. Mirrored by migration 0295.
  */
 export async function recomputeSupplierDefectRate(
   trx: Knex | Knex.Transaction,
   shopId: number,
   supplierId: number
 ): Promise<void> {
-  // Total accepted units across all received POs for this supplier
-  const acceptedResult = await (trx as any)('receive_job_lines as rjl')
-    .join('receive_jobs as rj', 'rjl.receive_job_id', 'rj.receive_job_id')
-    .join('purchase_orders as po', 'rj.po_id', 'po.id')
-    .where({ 'po.supplier_id': supplierId, 'po.shop_id': shopId })
-    .whereIn('po.status', ['received', 'partially_received'])
-    .sum('rjl.quantity_accepted as total_accepted')
-    .first();
+  const { rows } = await trx.raw(`
+    SELECT SUM(d.units) AS defective,
+           SUM(GREATEST(l.quantity_accepted + l.quantity_rejected + COALESCE(l.quantity_held_recoverable, 0), d.units)) AS delivered
+    FROM receive_job_lines l
+    JOIN receive_jobs j ON j.receive_job_id = l.receive_job_id AND j.shop_id = l.shop_id AND j.status::text <> 'cancelled'
+    JOIN purchase_orders po ON po.id = j.po_id AND po.shop_id = l.shop_id
+    CROSS JOIN LATERAL (SELECT COALESCE(SUM(e.quantity_affected), 0) AS units FROM receive_exceptions e
+      WHERE e.shop_id = l.shop_id AND e.receive_job_line_id = l.receive_job_line_id
+        AND e.exception_type = 'defect' AND e.superseded_at IS NULL) d
+    WHERE l.shop_id = :shopId AND po.supplier_id = :supplierId AND l.inspection_complete`, { shopId, supplierId });
 
-  const totalAccepted = Number(acceptedResult?.total_accepted ?? 0);
-  if (totalAccepted === 0) return;
-
-  // Total defective units from receive_exceptions (defect type only, unresolved)
-  const defectResult = await (trx as any)('receive_exceptions as re')
-    .join('receive_jobs as rj', 're.receive_job_id', 'rj.receive_job_id')
-    .join('purchase_orders as po', 'rj.po_id', 'po.id')
-    .where({
-      'po.supplier_id': supplierId,
-      'po.shop_id': shopId,
-      're.exception_type': 'defect',
-      're.resolved': false,
-    })
-    // S8-C5 Recount: a superseded defect allocation was a miscount, not supplier quality.
-    .whereNull('re.superseded_at')
-    .sum('re.quantity_affected as total_defective')
-    .first();
-
-  const totalDefective = Number(defectResult?.total_defective ?? 0);
-  const defect_rate = (totalDefective / totalAccepted) * 100;
+  const delivered = Number(rows[0]?.delivered ?? 0);
+  if (delivered === 0) return;
+  const defect_rate = (Number(rows[0].defective) / delivered) * 100;
 
   await (trx as any)('suppliers')
     .where({ id: supplierId, shop_id: shopId })

@@ -112,7 +112,7 @@ describe('NOW rows', () => {
       section: 'NOW',
       status: 'attention',
       label: 'Pick exception on batch 12',
-      action: { route: '/problem-center', label: 'Problem Center' },
+      action: { route: '/problem-center', label: 'Resolve' },
     });
     expect(rows[1].status).toBe('actionable');
   });
@@ -150,7 +150,7 @@ describe('NOW rows', () => {
       [alert({ severity: 'critical', acknowledged_at: '2026-09-09T11:00:00.000Z' })],
       deepLink,
     );
-    expect(row.meta).toBe('acked');
+    expect(row.meta).toBe('Seen');
     expect(row.a11yLabel).toBe('critical severity, acknowledged');
     expect(row.status).toBe('attention');
   });
@@ -224,6 +224,15 @@ describe('NOW eligibility policy — NOW V1 ratified allowlist', () => {
     'carrier_return',
     // D6 (owner-ratified Q3): stays until the merchant's comparison with Shopify matches.
     'shopify_stock_check',
+    // D4-C (B4, owner-ratified): order, inventory and authorization obligations.
+    'inventory_reconciliation_conflict',
+    'shopify_writeback_resend_authorization',
+    'shopify_order_change_after_cutoff',
+    'shopify_order_update_unresolved',
+    'fulfillment_line_unmapped',
+    'fulfillment_line_identity_missing',
+    'fulfillment_zero_after_cancellation',
+    'fulfillment_status_unsupported',
   ];
 
   // Ratified as explicitly NOT NOW-actionable, even though each currently
@@ -242,7 +251,7 @@ describe('NOW eligibility policy — NOW V1 ratified allowlist', () => {
 
   it('A: classifies the ratified NOW and S8.3 shipping actionable set', () => {
     expect([...NOW_ACTIONABLE_ALERT_TYPES].sort()).toEqual([...ACTIONABLE].sort());
-    expect(NOW_ACTIONABLE_ALERT_TYPES.size).toBe(22);
+    expect(NOW_ACTIONABLE_ALERT_TYPES.size).toBe(30);
     for (const alert_type of ACTIONABLE) {
       expect(isNowActionable(alert({ alert_type }))).toBe(true);
     }

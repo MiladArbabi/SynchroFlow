@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { authenticateToken } from '@lasyncro/backend-core/middleware/auth.middleware.js';
 import { requireAction } from '../../middleware/require-action.middleware.js';
+import { requireCapability } from '../../middleware/require-entitlement.middleware.js';
 import {
   httpGetShopTimezone,
   httpPatchShopTimezone,
@@ -9,15 +10,18 @@ import {
   httpPatchWarehouseShopifyLocation,
   httpGetFulfillmentSla,
   httpPatchFulfillmentSla,
+  httpGetCarrierCutoff,
+  httpPatchCarrierCutoff,
   httpGetPickRecoveryThresholds,
   httpPatchPickRecoveryThreshold,
 } from './shopSettings.controller.js';
 
-import { listPrivacyRequests, downloadPrivacyReviewExport, retryPrivacyRequest } from '../shopify/shopifyPrivacy.service.js';
+import { listPrivacyRequests, downloadPrivacyReviewExport, confirmPrivacyExportReceipt, retryPrivacyRequest } from '../shopify/shopifyPrivacy.service.js';
 
 const router = Router();
 router.get('/privacy-requests', authenticateToken, listPrivacyRequests);
 router.get('/privacy-requests/:id/review-export', authenticateToken, downloadPrivacyReviewExport);
+router.post('/privacy-requests/:id/confirm-receipt', authenticateToken, confirmPrivacyExportReceipt);
 router.post('/privacy-requests/:id/retry', authenticateToken, retryPrivacyRequest);
 
 /**
@@ -39,8 +43,8 @@ router.patch(
 
 /**
  * GET /api/v1/settings/shop/timezone
- * SRC-05a — current shop timezone, its provenance, and the caller's detected
- * zone as a suggested default.
+ * SRC-05a — the shop's timezone, who set it, and whether it is configured, missing or invalid.
+ * ?options=1&device=<zone> adds the names to choose from and the device's own by its current name.
  */
 router.get(
   '/timezone',
@@ -106,6 +110,26 @@ router.patch(
   authenticateToken,
   requireAction('wms:settings:write'),
   httpPatchFulfillmentSla
+);
+
+/**
+ * GET/PATCH /api/v1/settings/shop/carrier-cutoff — MAP-05 P6-B
+ * The one daily carrier cutoff. Owner/admin, from Core: the plan that shows it
+ * (warehouse.analytics). The countdown on Overview is Growth and has its own gate.
+ */
+router.get(
+  '/carrier-cutoff',
+  authenticateToken,
+  requireCapability('warehouse.analytics'),
+  requireAction('wms:settings:write'),
+  httpGetCarrierCutoff
+);
+router.patch(
+  '/carrier-cutoff',
+  authenticateToken,
+  requireCapability('warehouse.analytics'),
+  requireAction('wms:settings:write'),
+  httpPatchCarrierCutoff
 );
 
 export default router;

@@ -18,7 +18,6 @@
 // later sub-issues under #1047 — kept out of this pass deliberately so
 // generation and delivery aren't mixed in one change.
 import { PDFDocument, rgb, StandardFonts, type PDFFont, type PDFPage } from 'pdf-lib';
-import { isAddressScannable, locationScanIdentity } from '@lasyncro/shared';
 import { generateCode128Png } from '../shared/barcodeGenerator.js';
 
 export interface WarehouseLabelZone {
@@ -26,33 +25,19 @@ export interface WarehouseLabelZone {
   type: string;
   zone_type: string | null;
   /**
-   * REV-HARD-01 / REV-HARD-10 — optional merchant-supplied override for
-   * pre-existing rack labels. Nullable in `warehouse_locations` and unset
-   * on every row in every tenant today; the renderer falls back to
-   * `location_code`. Declared here because floor-planning.controller.ts:903
-   * selects it and casts the result to WarehouseLabelZone[] — omitting it
-   * broke the CI build (TS2339) while local incremental builds passed.
-   */
-  barcode: string | null;
-  /**
-   * MI-D24 — full hierarchical address from the shared formatter
-   * (`formatLocationAddress`). Display only; absent means the code itself.
+   * Full hierarchical address from the shared formatter
+   * (`formatLocationAddress`); absent means the code itself.
    */
   address?: string | null;
 }
 
 /**
- * MI-D24 / MI-D25 — what a location label says. The barcode always ENCODES the
- * existing scan identity (barcode override, else location_code). The label
- * displays the full address; when that address is not itself one of the
- * location's identities, a separate `SCAN <identity>` line names what the
- * barcode encodes, so a generated address is never presented as scannable.
- * A flat location (address === code) prints exactly as before.
+ * Release D (CA-1, CA-2) — what a location label says: its canonical address,
+ * printed and encoded alike. There is no separate SCAN line, and an override
+ * is not printed. A flat location is addressed by its own code.
  */
-export function warehouseLabelText(zone: WarehouseLabelZone): { encoded: string; display: string; scanLine: string | null } {
-  const encoded = locationScanIdentity(zone);
-  const display = zone.address?.trim() || zone.location_code;
-  return { encoded, display, scanLine: isAddressScannable(display, zone) ? null : `SCAN ${encoded}` };
+export function warehouseLabelAddress(zone: WarehouseLabelZone): string {
+  return zone.address?.trim() || zone.location_code;
 }
 
 /** Largest size in [min, max] at which `text` fits `maxWidth`, or null. */
@@ -97,7 +82,7 @@ function drawLine(page: PDFPage, font: PDFFont, text: string, x: number, y: numb
 type DrawOp = { text: string; x: number; y: number; size: number };
 
 function isLegacyLabel(zone: WarehouseLabelZone): boolean {
-  return warehouseLabelText(zone).display === zone.location_code;
+  return warehouseLabelAddress(zone) === zone.location_code;
 }
 
 /** The single-label format id (4x2in bin label / A4 lane placard). */
@@ -112,12 +97,20 @@ export class LabelFormatIncompatibleError extends Error {
 
 // ── UX-C04 — ONE label layout ───────────────────────────────────────────────
 // Every format: barcode first; the full address beneath it, left-aligned with
-// the FIRST BARCODE BAR (the raster's quiet zone excluded); a separate SCAN
-// identity beneath the address when the address itself is not scannable.
-// The barcode rectangle, payload and label dimensions are unchanged.
+// the FIRST BARCODE BAR (the raster's quiet zone excluded).
 
 /** bwip-js paddingwidth 4 × scale 2 — quiet-zone pixels on each raster side. */
 const BARCODE_QUIET_ZONE_PX = 8;
+
+/** CA-11 — the narrowest bar a label may have. Provisional until a print-and-scan test. */
+const MIN_BAR_WIDTH_MM = 0.25;
+/** bwip-js scale 2 — the narrowest bar is this many raster pixels wide. */
+const NARROW_BAR_PX = 2;
+
+/** Whether the bars are too narrow to scan once the raster is drawn `drawnWidth` pt wide. */
+function barsTooNarrow(drawnWidth: number, pngWidthPx: number): boolean {
+  return ((drawnWidth / 72) * 25.4 * NARROW_BAR_PX) / pngWidthPx < MIN_BAR_WIDTH_MM;
+}
 
 /** Width of a PNG raster (IHDR). */
 function rasterWidth(png: Buffer): number {
@@ -145,12 +138,11 @@ interface UnderBarcodeFonts {
   max: number; min: number;
   /** Wrap at '-' boundaries (two lines) when one line does not fit. */
   wrap?: { twoLineMax: number };
-  scanMax: number; scanMin: number;
 }
 
 function planUnderBarcode(font: PDFFont, zone: WarehouseLabelZone, area: UnderBarcodeArea,
   o: UnderBarcodeFonts): DrawOp[] | null {
-  const text = warehouseLabelText(zone);
+  const text = warehouseLabelAddress(zone);
   const x = area.barcode.x + area.inset;
   // From the first bar to the barcode rectangle's right edge (inside the label).
   const width = (area.right ?? area.barcode.x + area.barcode.width) - x;
@@ -160,43 +152,35 @@ function planUnderBarcode(font: PDFFont, zone: WarehouseLabelZone, area: UnderBa
   // Shrink until the stack also fits vertically (bounded, deterministic).
   for (let cap = o.max; cap >= o.min - 1e-9; cap = Math.round((cap - 0.5) * 100) / 100) {
     const address = o.wrap
-      ? fitAddressLines(font, text.display, cap, o.min, width, Math.min(cap, o.wrap.twoLineMax))
-      : (() => { const s = fitSize(font, text.display, cap, o.min, width); return s == null ? null : { lines: [text.display], size: s }; })();
+      ? fitAddressLines(font, text, cap, o.min, width, Math.min(cap, o.wrap.twoLineMax))
+      : (() => { const s = fitSize(font, text, cap, o.min, width); return s == null ? null : { lines: [text], size: s }; })();
     if (!address) return null;
-    const scanSize = text.scanLine
-      ? fitSize(font, text.scanLine, Math.max(o.scanMin, Math.min(o.scanMax, address.size * 0.75)), o.scanMin, width)
-      : null;
-    if (text.scanLine && scanSize == null) return null;
     const ops: DrawOp[] = [];
     let y = top - ascent(address.size);
     address.lines.forEach((line, i) => {
       if (i > 0) y -= address.size * 1.1;
       ops.push({ text: line, x, y, size: address.size });
     });
-    let bottom = y - descent(address.size);
-    if (text.scanLine && scanSize != null) {
-      y = bottom - 2 - ascent(scanSize);
-      ops.push({ text: text.scanLine, x, y, size: scanSize });
-      bottom = y - descent(scanSize);
-    }
-    if (bottom >= area.floor) return ops;
+    if (y - descent(address.size) >= area.floor) return ops;
   }
   return null;
 }
 
 const BIN_BARCODE: WarehouseLabelRect = { x: 20, y: 64, width: 248, height: 60 };
-const BIN_FONTS: UnderBarcodeFonts = { max: 18, min: 8, wrap: { twoLineMax: 12 }, scanMax: 10, scanMin: 6 };
+const BIN_FONTS: UnderBarcodeFonts = { max: 18, min: 8, wrap: { twoLineMax: 12 } };
 
 function planBinLabel(font: PDFFont, zone: WarehouseLabelZone, pngWidthPx: number): DrawOp[] | null {
+  if (barsTooNarrow(BIN_BARCODE.width, pngWidthPx)) return null;
   const area = { barcode: BIN_BARCODE, inset: firstBarInset(BIN_BARCODE.width, pngWidthPx), gap: 4, floor: 3 };
   return planUnderBarcode(font, zone, area, BIN_FONTS)
     ?? (isLegacyLabel(zone) ? planUnderBarcode(font, zone, area, { ...BIN_FONTS, min: 4 }) : null);
 }
 
 const LANE_BARCODE: WarehouseLabelRect = { x: 40, y: 841.89 - 40 - 80, width: 595.28 - 80, height: 80 };
-const LANE_FONTS: UnderBarcodeFonts = { max: 64, min: 20, wrap: { twoLineMax: 64 }, scanMax: 16, scanMin: 8 };
+const LANE_FONTS: UnderBarcodeFonts = { max: 64, min: 20, wrap: { twoLineMax: 64 } };
 
 function planLaneTitle(fontBold: PDFFont, zone: WarehouseLabelZone, pngWidthPx: number): DrawOp[] | null {
+  if (barsTooNarrow(LANE_BARCODE.width, pngWidthPx)) return null;
   const area = { barcode: LANE_BARCODE, inset: firstBarInset(LANE_BARCODE.width, pngWidthPx), gap: 16, floor: 40,
     // A4 placard: keep the full title capacity (515pt) despite the first-bar inset.
     right: 595.28 - 20 };
@@ -206,12 +190,13 @@ function planLaneTitle(fontBold: PDFFont, zone: WarehouseLabelZone, pngWidthPx: 
 
 function planSheetCaption(font: PDFFont, zone: WarehouseLabelZone, slot: WarehouseLabelSlotLayout,
   pngWidthPx: number): DrawOp[] | null {
+  if (barsTooNarrow(slot.barcode.width, pngWidthPx)) return null;
   const cap = slot.caption;
   const area = { barcode: slot.barcode, inset: firstBarInset(slot.barcode.width, pngWidthPx),
     gap: cap.mode === 'fixed' ? 2 : cap.gapPt, floor: slot.frame.y + 1 };
   const fonts: UnderBarcodeFonts = cap.mode === 'fixed'
-    ? { max: cap.fontSize, min: 5, scanMax: 6, scanMin: 4 }
-    : { max: cap.maxFontSize, min: cap.minFontSize, scanMax: cap.maxFontSize * 0.75, scanMin: 4 };
+    ? { max: cap.fontSize, min: 5 }
+    : { max: cap.maxFontSize, min: cap.minFontSize };
   const plan = planUnderBarcode(font, zone, area, fonts);
   if (plan || !isLegacyLabel(zone)) return plan;
   if (cap.mode === 'fixed') return planUnderBarcode(font, zone, area, { ...fonts, min: 3 });
@@ -245,7 +230,7 @@ function incompatibleCodes(font: PDFFont, zones: WarehouseLabelZone[], formatId:
  */
 export async function assessWarehouseLabelFormats(zones: WarehouseLabelZone[]): Promise<Record<string, string[]>> {
   const font = await (await PDFDocument.create()).embedFont(StandardFonts.HelveticaBold);
-  const widths = await Promise.all(zones.map(async (z) => rasterWidth(await generateCode128Png(warehouseLabelText(z).encoded))));
+  const widths = await Promise.all(zones.map(async (z) => rasterWidth(await generateCode128Png(warehouseLabelAddress(z)))));
   return Object.fromEntries([SINGLE_LABEL_FORMAT, ...Object.keys(SHEET_FORMATS)]
     .map((id) => [id, incompatibleCodes(font, zones, id, widths)]));
 }
@@ -261,16 +246,14 @@ async function generateBinLabel(zone: WarehouseLabelZone): Promise<Buffer> {
   const page = doc.addPage([LABEL_WIDTH, LABEL_HEIGHT]);
   const font = await doc.embedFont(StandardFonts.HelveticaBold);
 
-  // REV-HARD-01: honour merchant-supplied override when present.
-  const text = warehouseLabelText(zone);
-  const barcodePng = await generateCode128Png(text.encoded);
+  const barcodePng = await generateCode128Png(warehouseLabelAddress(zone));
 
   // MI-D24 final closure: plan first — an incompatible label is rejected
   // before anything is drawn.
   const plan = planBinLabel(font, zone, rasterWidth(barcodePng));
   if (!plan) throw new LabelFormatIncompatibleError(SINGLE_LABEL_FORMAT, [zone.location_code]);
 
-  // UX-C04: barcode first, the planned address/SCAN stack beneath it.
+  // UX-C04: barcode first, the planned address beneath it.
   page.drawImage(await doc.embedPng(barcodePng), { ...BIN_BARCODE });
   for (const op of plan) drawLine(page, font, op.text, op.x, op.y, op.size);
 
@@ -286,14 +269,12 @@ async function generateLanePlacard(
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
   const font     = await doc.embedFont(StandardFonts.Helvetica);
 
-  // REV-HARD-01: honour merchant-supplied override when present.
-  const text = warehouseLabelText(zone);
-  const barcodePng = await generateCode128Png(text.encoded);
+  const barcodePng = await generateCode128Png(warehouseLabelAddress(zone));
   const pngWidthPx = rasterWidth(barcodePng);
   const title = planLaneTitle(fontBold, zone, pngWidthPx);
   if (!title) throw new LabelFormatIncompatibleError(SINGLE_LABEL_FORMAT, [zone.location_code]);
 
-  // UX-C04: barcode first; address title and SCAN beneath; every following
+  // UX-C04: barcode first; address title beneath; every following
   // line shares the first-bar left edge.
   page.drawImage(await doc.embedPng(barcodePng), { ...LANE_BARCODE });
   for (const op of title) drawLine(page, fontBold, op.text, op.x, op.y, op.size);
@@ -391,7 +372,7 @@ export interface WarehouseLabelRect {
  *   'fixed'            — A4 tiled cells: `fontSize` is the caption maximum.
  *   'thermal-centered' — one-label-per-page media: `maxFontSize`/`minFontSize`
  *                        and `gapPt` bound the caption (10pt → 5pt floor).
- * UX-C04: in every mode the renderer places the address (then SCAN) BELOW the
+ * UX-C04: in every mode the renderer places the address BELOW the
  * barcode, left-aligned with the first bar (planUnderBarcode); the legacy
  * `x`/`y`/`centerX` fields are retained geometry, no longer the text origin.
  */
@@ -607,7 +588,7 @@ export async function generateWarehouseLabelSheetPdf(
   // MI-D24 final closure: plan every caption first; any label that cannot
   // carry its full address rejects the whole sheet — no partial print.
   // UX-C04: one raster per label, reused for planning (first-bar x) and drawing.
-  const pngs = await Promise.all(zones.map((zone) => generateCode128Png(warehouseLabelText(zone).encoded)));
+  const pngs = await Promise.all(zones.map((zone) => generateCode128Png(warehouseLabelAddress(zone))));
   const plans = zones.map((zone, j) => planSheetCaption(font, zone, layout.slots[j], rasterWidth(pngs[j])));
   const incompatible = zones.filter((_, j) => plans[j] == null).map((z) => z.location_code);
   if (incompatible.length) throw new LabelFormatIncompatibleError(formatId, incompatible);
@@ -619,7 +600,6 @@ export async function generateWarehouseLabelSheetPdf(
     const slot = layout.slots[j];
     const page = pages[slot.pageIndex];
 
-    // REV-HARD-01: the raster encodes the scan identity (override or code).
     const barcodeImage = await doc.embedPng(pngs[j]);
 
     page.drawImage(barcodeImage, {

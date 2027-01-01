@@ -12,14 +12,29 @@ import { axiosInstance } from './axiosConfig';
  * 'manual' means the merchant chose it and OAuth will no longer overwrite it.
  */
 export type ShopTimezone = {
-  timezone: string;
+  /** Null when it is not set or cannot be read. */
+  timezone: string | null;
   timezone_source: 'shopify' | 'manual';
-  /** The caller's own zone, offered as a suggestion. */
-  detected_default: string;
+  timezone_status: 'configured' | 'missing' | 'invalid';
 };
+export type ShopTimezoneChoices = ShopTimezone & {
+  options: string[];
+  /** This device's timezone by its current name, offered as a suggestion. */
+  device_timezone: string | null;
+};
+
+/** One read for the To do row; the settings page invalidates it after saving. */
+export const SHOP_TIMEZONE_KEY = ['shop-timezone'] as const;
 
 export async function getShopTimezone(): Promise<ShopTimezone> {
   const { data } = await axiosInstance.get('/api/v1/settings/shop/timezone');
+  return data;
+}
+
+export async function getShopTimezoneChoices(): Promise<ShopTimezoneChoices> {
+  const { data } = await axiosInstance.get('/api/v1/settings/shop/timezone', {
+    params: { options: 1, device: Intl.DateTimeFormat().resolvedOptions().timeZone },
+  });
   return data;
 }
 
@@ -28,6 +43,18 @@ export async function updateShopTimezone(timezone: string): Promise<ShopTimezone
   return data;
 }
 
+
+/** MAP-05 P6-B — the one daily carrier cutoff, on the shop clock. Owner/admin, from Core. */
+export type CarrierCutoffSetting = { daily_cpt_local: string | null; timezone: string | null };
+
+export async function getCarrierCutoff(): Promise<CarrierCutoffSetting> {
+  const { data } = await axiosInstance.get('/api/v1/settings/shop/carrier-cutoff');
+  return data;
+}
+
+export async function updateCarrierCutoff(daily_cpt_local: string | null): Promise<void> {
+  await axiosInstance.patch('/api/v1/settings/shop/carrier-cutoff', { daily_cpt_local });
+}
 
 /**
  * INV-SHOPIFY-LOCATION-10
@@ -88,6 +115,9 @@ export type ShopifyPrivacyRequest = {
   error_code: string | null;
   review_available_until: string | null;
   review_downloaded_at: string | null;
+  /** Identity of the last downloaded export; receipt is confirmed for exactly this file. */
+  export_sha256?: string | null;
+  receipt_confirmed_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -97,11 +127,11 @@ export async function getShopifyPrivacyRequests(): Promise<ShopifyPrivacyRequest
   return Array.isArray(data?.requests) ? data.requests : [];
 }
 
-export async function retryShopifyPrivacyExport(requestId: string): Promise<{ status: string; errorCode: string | null }> {
-  const { data } = await axiosInstance.post(
-    `/api/v1/settings/shop/privacy-requests/${encodeURIComponent(requestId)}/retry`,
+export async function confirmShopifyPrivacyReceipt(requestId: string, exportSha256: string): Promise<void> {
+  await axiosInstance.post(
+    `/api/v1/settings/shop/privacy-requests/${encodeURIComponent(requestId)}/confirm-receipt`,
+    { exportSha256 },
   );
-  return data;
 }
 
 export async function downloadShopifyPrivacyReviewExport(

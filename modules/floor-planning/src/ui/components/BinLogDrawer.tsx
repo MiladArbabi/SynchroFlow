@@ -48,42 +48,12 @@ interface BinLogDrawerProps {
   onClose: () => void;
 }
 
-export function BinLogDrawer({ locationCode, events, isLoading, open, onClose }: BinLogDrawerProps) {
+/** The events themselves, for the drawer and for the inspection panel on the Overview map. */
+export function BinLogEvents({ events, isLoading }: { events: BinLogEvent[]; isLoading: boolean }) {
   return (
-    <Box
-      sx={{
-        position: 'absolute',
-        top: 0,
-        right: 0,
-        height: '100%',
-        width: open ? 360 : 0,
-        minWidth: open ? 360 : 0,
-        overflow: 'hidden',
-        transition: 'width 0.25s ease, min-width 0.25s ease',
-        bgcolor: 'var(--bg)',
-        borderLeft: open ? '1px solid var(--rule)' : 'none',
-        display: 'flex',
-        flexDirection: 'column',
-        zIndex: 10,
-      }}
-    >
-      {/* Header */}
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 3, py: 2.5, borderBottom: '1px solid var(--rule)', flexShrink: 0 }}>
-        <Box>
-          <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 0.25 }}>
-            Bin Activity
-          </Typography>
-          <Typography sx={{ fontSize: 18, fontWeight: 700, fontFamily: 'monospace', color: 'var(--ink)' }}>
-            {locationCode}
-          </Typography>
-        </Box>
-        <IconButton onClick={onClose} size="small" sx={{ color: 'var(--ink-3)' }}>
-          <X size={16} />
-        </IconButton>
-      </Box>
-
+    <>
       {/* Content */}
-      <Box sx={{ flex: 1, overflowY: 'auto', px: 3, py: 2 }}>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2 }}>
         {isLoading && (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
             <CircularProgress size={24} sx={{ color: 'var(--accent-text)' }} />
@@ -153,6 +123,49 @@ export function BinLogDrawer({ locationCode, events, isLoading, open, onClose }:
           Last 50 events · refreshes every 30s
         </Typography>
       </Box>
+    </>
+  );
+}
+
+export function BinLogDrawer({ locationCode, events, isLoading, open, onClose }: BinLogDrawerProps) {
+  return (
+    <Box
+      sx={{
+        position: 'absolute',
+        top: 0,
+        right: 0,
+        height: '100%',
+        width: open ? 360 : 0,
+        minWidth: open ? 360 : 0,
+        overflow: 'hidden',
+        transition: 'width 0.25s ease, min-width 0.25s ease',
+        bgcolor: 'var(--bg)',
+        borderLeft: open ? '1px solid var(--rule)' : 'none',
+        display: 'flex',
+        flexDirection: 'column',
+        zIndex: 10,
+      }}
+    >
+      {/* A closed drawer holds nothing: clipped content would still lay out past
+          the window and stay reachable by keyboard. */}
+      {open && (<>
+        {/* Header */}
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 3, py: 2.5, borderBottom: '1px solid var(--rule)', flexShrink: 0 }}>
+          <Box>
+            <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 0.25 }}>
+              Bin Activity
+            </Typography>
+            <Typography sx={{ fontSize: 18, fontWeight: 700, fontFamily: 'monospace', color: 'var(--ink)' }}>
+              {locationCode}
+            </Typography>
+          </Box>
+          <IconButton onClick={onClose} size="small" sx={{ color: 'var(--ink-3)' }}>
+            <X size={16} />
+          </IconButton>
+        </Box>
+
+        <BinLogEvents events={events} isLoading={isLoading} />
+      </>)}
     </Box>
   );
 }

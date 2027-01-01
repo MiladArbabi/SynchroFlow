@@ -6,6 +6,7 @@
  * the real WMS routes → HMAC-signed `fulfillments/create|update` to POST /api/v1/shopify/webhooks → real projection
  * (pumpEvents → processDomainEvent → orders.fulfilled). Disposable database only.
  */
+import { retireResolvedAlerts } from 'api-src/services/alerts/operationalAlertLifecycle';
 import crypto from 'crypto';
 import request from 'supertest';
 import db, { withTenant, runWithTenantContext } from '@lasyncro/backend-core/db.js';
@@ -329,6 +330,15 @@ describe('033 — additional integrity scenarios', () => {
     expect(unauthorized).toEqual([{ status: 'fulfilled' }]);
     const historyAfter = await withTenant(s.shopId, (trx) => trx('order_fulfillment_history').where({ lasyncro_order_id: o.orderId, status: 'partially_fulfilled' }).count<{ n: string }>('* as n').first());
     expect(Number(historyAfter?.n)).toBe(Number(historyBefore?.n));
+    // D4-C: the split removals (legacy first removal plus linked increments) are closure evidence.
+    await withTenant(s.shopId, (trx) => trx('alerts').insert({
+      shop_id: s.shopId, alert_key: `d4c:${o.orderId}`, source: 'shopify_fulfillment',
+      alert_type: 'fulfillment_line_identity_missing', severity: 'warning', title: 't', message: 'm',
+      entity_id: o.orderId, entity_type: 'order', is_active: true, category: 'data_trust', audience: 'operator',
+    }));
+    await withTenant(s.shopId, (trx) => retireResolvedAlerts(trx, s.shopId));
+    expect(await withTenant(s.shopId, (trx) => trx('alerts').where({ alert_key: `d4c:${o.orderId}` }).first('is_active')))
+      .toEqual({ is_active: false });
   });
 
   it('S9 cancellation after a complete fulfillment → no auto-restock; discrepancy per removed line; status unchanged (CD-1) and flagged', async () => {

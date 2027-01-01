@@ -63,17 +63,17 @@ const open = (pulse: LocationPulse, over: Partial<React.ComponentProps<typeof Is
   fireEvent.keyDown(screen.getByRole('button', { name: 'Inspect location A-1' }), { key: 'Enter' });
   return { ...view, card: screen.getByTestId('isometric-pulse-card') };
 };
-describe('F03: the stock card shows every product it has room for', () => {
+describe('F03: the stock card previews its products and leads to the full list', () => {
   const products = (card: HTMLElement) => within(card).getAllByRole('rowheader').filter(r => /^Item/.test(r.textContent ?? ''));
-  it('lists every product when they fit, without a remainder action', () => {
-    const { card } = open(stocked(10), { onViewAllProducts: jest.fn() });
-    expect(products(card)).toHaveLength(10);
+  it('lists every product of a short list, without a remainder action', () => {
+    const { card } = open(stocked(3), { onViewAllProducts: jest.fn() });
+    expect(products(card)).toHaveLength(3);
     expect(within(card).queryByRole('button', { name: /View all products/ })).toBeNull();
   });
-  it('shows complete rows, the count and one way to the full list when they do not fit', () => {
+  it('shows three, how many more there are and one way to the full list', () => {
     const onViewAllProducts = jest.fn(), { card } = open(stocked(60), { onViewAllProducts }), shown = products(card).length;
-    expect(shown).toBeGreaterThan(8); expect(shown).toBeLessThan(60);
-    expect(card).toHaveTextContent(`${shown} of 60 products`);
+    expect(shown).toBe(3);
+    expect(card).toHaveTextContent('+ 57 more products');
     fireEvent.click(within(card).getByRole('button', { name: /View all products/ }));
     expect(onViewAllProducts).toHaveBeenCalledWith('A-1');
   });

@@ -8,7 +8,7 @@
 //   (pack scans carry none) and unscanned pickers have none yet, so neither is
 //   placed on the floor; their batches still count in active_batches.
 // active_batches: pick_batches in picking/packing status + line progress.
-// stow_pressure: pending stow_tasks count anchored to RECEIVE-1.
+// stow_pressure: the stow tasks the stow list offers (floorPopulations.ts), per location and without one.
 // Closes WG-11. See overview-live-map-playbook.md §6.
 //
 // ORD-UX-01: this implementation was extracted VERBATIM out of
@@ -28,8 +28,18 @@
 // Both endpoints therefore return an identical payload by construction: there
 // is exactly one place that builds it.
 
+import { AWAITING_HANDOVER_SQL, departedWithin } from './outboundPopulations.js';
 import db from '@lasyncro/backend-core/db.js';
-import { STOW_TASK_OPEN_STATUSES } from '@lasyncro/shared';
+import { readShopDay, readCarrierCutoff, type CarrierCutoff } from '../shop/shopClock.service.js';
+import { readCancelledAwaitingPickup, readPackObligations, STOW_REMAINING_SQL, whereStowOffered, type CancelledAwaitingPickup } from './floorPopulations.js';
+
+interface StowGroup {
+  location_code: string | null;
+  pending_units: number;
+  pending_tasks: number;
+  /** Only when the group is exactly one task. */
+  stow_task_id: string | null;
+}
 
 export interface LiveActivityPayload {
   pickerPositions: Array<{
@@ -46,21 +56,32 @@ export interface LiveActivityPayload {
     total_lines: number;
     total_units: number;
     units_packed: number;
+    /** Units, as total_units is. `picked_lines` holds the same number under a wrong name and stays for older readers. */
+    units_picked: number;
   }>;
   stowPressure: {
+    /** Tasks, located or not. */
     pending_count: number;
+    /** Units of those tasks still to place. */
+    total_units: number;
     anchor_location: string;
-    by_location: Array<{
-      location_code: string;
-      pending_units: number;
-      pending_tasks: number;
-    }>;
+    by_location: Array<StowGroup & { location_code: string }>;
+    /** Tasks without a location: one figure for the whole warehouse. */
+    unlocated: { tasks: number; units: number; stow_task_id: string | null };
   };
   receiveAtDock: Array<{ location_code: string; units: number }>;
+  /** Units picked and still to pack: in batches that wait for packing, and in batches being packed. */
   awaitingPackUnits: number;
-  shippedToday: number;
+  packingUnits: number;
+  /** Null when the shop's timezone cannot be read: which day it is, is then unknown. */
+  shippedToday: number | null;
   packedNotShipped: number;
+  cancelledAwaitingPickup: CancelledAwaitingPickup;
+  /** How many of that total have partly left; packedNotShipped counts whole orders only. */
+  cancelledPartlyDeparted: number;
   staleThresholdMinutes: number;
+  /** MAP-05 P6-B: the shop's one daily cutoff. No order is assigned to it. */
+  carrierCutoff: CarrierCutoff;
 }
 
 /**
@@ -71,15 +92,20 @@ export async function getLiveActivity(shopId: number): Promise<LiveActivityPaylo
   return db.transaction(async (trx) => {
     await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
 
+    const cutoffRow = await trx('shops as s').leftJoin('shop_operational_settings as sos', 'sos.shop_id', 's.id').where('s.id', shopId)
+      .select('s.timezone', 'sos.daily_cpt_local').first();
+    const shopDay = readShopDay(cutoffRow?.timezone ?? null);
+    const departedToday = departedWithin(shopDay);
+
     const [
       pickerRows,
       batchRows,
-      stowRow,
-      stowByBinRows,
+      stowRows,
       receiveByBinRows,
-      awaitingPackRow,
+      packObligations,
       wmsSettingsRow,
       outboundRow,
+      cancelledPickups,
     ] = await Promise.all([
       // Pickers retain physical precision from their latest confirmed bin scan.
       // OV-132: liveness is a property of the BATCH, not of scan recency.
@@ -129,36 +155,18 @@ export async function getLiveActivity(shopId: number): Promise<LiveActivityPaylo
         .where('pb.shop_id', shopId)
         .whereIn('pb.status', ['picking', 'packing']),
 
-      // WMS-STOWCOUNT-43: open tasks, not pending-only. This scalar answers
-      // "how much stow work exists", and a task an operator has claimed is
-      // still work on the floor. httpScanResolve already counted both states;
-      // this one didn't, so the same concept reported two different numbers.
-      // The per-bin aggregate below deliberately stays pending-only — see its
-      // own note.
-      trx('stow_tasks')
-        .where('shop_id', shopId)
-        .whereIn('status', STOW_TASK_OPEN_STATUSES as readonly string[])
-        .count('stow_task_id as pending_count')
-        .first(),
-
-      // OV-129: per-bin pending stow, so the map can badge the bins that
-      // actually hold work. The scalar above collapses every task to one
-      // number anchored at a hardcoded 'RECEIVE-1' — a location that
-      // frequently has no stow tasks at all. Kept alongside it rather than
-      // replacing it, since stowPressure is part of the existing contract.
-      //
-      // WMS-STOWCOUNT-43: deliberately still pending-only, unlike the scalar
-      // above. This badges what is physically waiting AT a bin; a claimed task
-      // is mid-move and counting it here would badge a bin for stock that may
-      // already have left it. Divergence is intentional, not an oversight.
-      trx('stow_tasks')
-        .where('shop_id', shopId)
-        .where('status', 'pending')
-        .whereNotNull('location_code')
+      // MAP-05 P5-B: the tasks GET /wms/stow-tasks offers, per location, with the units still to place. A claimed task
+      // counts too: only what is placed has left. Tasks without a location form a group of their own (location_code null)
+      // and are never shown at a location. A group of one names its task, so that it can be opened.
+      whereStowOffered(trx('stow_tasks').where('shop_id', shopId))
         .groupBy('location_code')
-        .select('location_code')
-        .sum('quantity as pending_units')
-        .count('stow_task_id as pending_tasks'),
+        .orderBy('location_code')
+        .select(
+          'location_code',
+          trx.raw(`SUM(${STOW_REMAINING_SQL})::int AS pending_units`),
+          trx.raw('COUNT(*)::int AS pending_tasks'),
+          trx.raw('CASE WHEN COUNT(*) = 1 THEN MIN(stow_task_id::text) END AS stow_task_id')
+        ),
 
       // OV-131: units physically sitting at a dock, keyed by their actual
       // recorded location. Deliberately NOT derived from receive_jobs —
@@ -173,11 +181,7 @@ export async function getLiveActivity(shopId: number): Promise<LiveActivityPaylo
         .select('current_location_code as location_code')
         .count('lasyncro_unit_id as units'),
 
-      trx('pick_batches')
-        .where('shop_id', shopId)
-        .where('status', 'pick_complete')
-        .sum('total_units as total')
-        .first(),
+      readPackObligations(trx, shopId),
       // OV-132: staleness threshold, shared with the idle alert.
       trx('shop_wms_settings')
         .where('shop_id', shopId)
@@ -199,14 +203,11 @@ export async function getLiveActivity(shopId: number): Promise<LiveActivityPaylo
         .join('orders as o', 'o.lasyncro_order_id', 'ows.lasyncro_order_id')
         .where('o.shop_id', shopId)
         .select(
-          trx.raw(
-            "COUNT(*) FILTER (WHERE ows.shipped_at::date = CURRENT_DATE) AS shipped_today"
-          ),
-          trx.raw(
-            "COUNT(*) FILTER (WHERE ows.packed_at IS NOT NULL AND ows.shipped_at IS NULL) AS packed_not_shipped"
-          )
+          trx.raw(`COUNT(*) FILTER (WHERE ${departedToday.sql}) AS shipped_today`, departedToday.bindings),
+          trx.raw(`COUNT(*) FILTER (WHERE ${AWAITING_HANDOVER_SQL}) AS packed_not_shipped`)
         )
         .first(),
+      readCancelledAwaitingPickup(trx, shopId),
     ]);
 
     // C2E — spatial truth: a position is emitted only where there is physical
@@ -227,6 +228,10 @@ export async function getLiveActivity(shopId: number): Promise<LiveActivityPaylo
         batch_id: r.pick_batch_id,
       }));
 
+    const stowGroups = (stowRows as unknown as StowGroup[]).map(({ location_code, pending_units, pending_tasks, stow_task_id }) => ({
+      location_code, pending_units: Number(pending_units), pending_tasks: Number(pending_tasks), stow_task_id }));
+    const unlocated = stowGroups.find(group => group.location_code == null);
+
     return {
     // OV-142: field name retained for compatibility. C2E: only operators with
     // a confirmed scan location appear; each reports last_scan_at alongside
@@ -240,26 +245,28 @@ export async function getLiveActivity(shopId: number): Promise<LiveActivityPaylo
         total_lines: Number(r.total_line_items),
         total_units: Number(r.total_units),
         units_packed: Number(r.units_packed),
+        units_picked: Number(r.picked_lines),
       })),
       stowPressure: {
-        pending_count: Number(stowRow?.pending_count ?? 0),
+        pending_count: stowGroups.reduce((sum, group) => sum + group.pending_tasks, 0),
+        total_units: stowGroups.reduce((sum, group) => sum + group.pending_units, 0),
         anchor_location: 'RECEIVE-1',
-        by_location: stowByBinRows.map(r => ({
-          location_code: r.location_code as string,
-          pending_units: Number(r.pending_units),
-          pending_tasks: Number(r.pending_tasks),
-        })),
+        by_location: stowGroups.flatMap(group => group.location_code == null ? [] : [{ ...group, location_code: group.location_code }]),
+        unlocated: { tasks: unlocated?.pending_tasks ?? 0, units: unlocated?.pending_units ?? 0, stow_task_id: unlocated?.stow_task_id ?? null },
       },
       receiveAtDock: receiveByBinRows.map(r => ({
         location_code: r.location_code as string,
         units: Number(r.units),
       })),
-      awaitingPackUnits: Number(awaitingPackRow?.total ?? 0),
+      awaitingPackUnits: packObligations.awaiting,
+      packingUnits: packObligations.packing,
       // OV-157: outbound apron counts. shippedToday is the only completion
       // signal on the Overview — every other number is a problem. packedNotShipped
       // is the urgent sub-stack: staged but not collected by the carrier.
-      shippedToday: Number(outboundRow?.shipped_today ?? 0),
+      shippedToday: shopDay ? Number(outboundRow?.shipped_today ?? 0) : null,
       packedNotShipped: Number(outboundRow?.packed_not_shipped ?? 0),
+      ...cancelledPickups,
+      carrierCutoff: readCarrierCutoff(cutoffRow?.daily_cpt_local ?? null, cutoffRow?.timezone ?? null),
       // OV-132: the client grades marker staleness against this. Sourced from
       // shop_wms_settings so one tenant-configurable definition drives both the
       // idle alert and the map. idleAlert.service.ts bails when the row is

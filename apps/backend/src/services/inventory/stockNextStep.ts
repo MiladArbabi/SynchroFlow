@@ -9,7 +9,9 @@ export type StockRecordStep =
   | { type: 'open_count' | 'review_count'; countTaskId: string; warning: boolean }
   | { type: 'count'; warning: boolean }
   /** INV-02: no recorded stock; the merchant says in which bin the item was found. */
-  | { type: 'count_in_bin'; warning: false };
+  | { type: 'count_in_bin'; warning: false }
+  /** Release D, D6: the opening count has not reached this item, so its stock is unknown, not zero. */
+  | { type: 'opening_count'; warning: false };
 
 export type StockMainStep =
   | { type: 'receive' | 'open_draft' | 'on_the_way'; poId: string | null }
@@ -28,8 +30,8 @@ export type StockWaiting = 'older_orders_first' | 'waiting_for_stock' | 'stock_c
 
 export type StockNextStep = {
   main: StockMainStep | null;
-  /** Ordering stays possible while something else should be checked first. */
-  order: { quantity: number } | null;
+  /** Ordering stays possible while something else should be checked first. null quantity: the merchant decides how many. */
+  order: { quantity: number | null } | null;
   /** Units still short after the main step; null when that cannot be known. */
   stillShort: number | null;
   waiting: StockWaiting | null;
@@ -45,6 +47,8 @@ export type StockNextStepFacts = {
   draftPoId: string | null;
   planned: number;
   toOrder: number;
+  /** Release D, D6: the opening count has not reached this item, so every figure that starts from its stock is a guess. */
+  uncounted?: boolean;
   problemBin: { quantity: number; unverified: boolean; taskId: string | null } | null;
   stockRecord: StockRecordStep | null;
   /** Owner or admin: may order, open a draft or plan, and start a count. */
@@ -65,32 +69,39 @@ export function resolveStockNextStep(f: StockNextStepFacts): StockNextStep {
     ? 'older_orders_first'
     : f.short > 0 ? null
     : f.ordersReady ? 'ready_to_release' : 'stock_covers_orders';
+  if (f.short === 0 && f.uncounted && f.canPurchase) {
+    const first = f.arrived > 0 || inProblemBin(f) ? lowStockStep(f) : f.stockRecord;
+    return { main: first, order: { quantity: null }, stillShort: null, waiting: null };
+  }
   if (f.short === 0) {
     const low = f.idle === 'low' ? lowStockStep(f) : null;
     return { ...withSuggestion(f, low), stillShort: 0, waiting: f.idle ? null : waiting };
   }
 
-  const order = f.canPurchase && f.toOrder > 0 ? { quantity: f.toOrder } : null;
+  // A quantity worked out from unknown stock is never suggested.
+  const quantity = f.uncounted ? null : f.toOrder;
+  const left = (units: number) => f.uncounted ? null : Math.max(0, units);
+  const order = f.canPurchase && f.toOrder > 0 ? { quantity } : null;
   const inBin = f.problemBin;
 
   if (f.arrived > 0) {
     return {
       main: { type: 'receive', poId: f.canPurchase ? f.arrivedPoId : null },
-      order, stillShort: Math.max(0, f.short - f.arrived), waiting,
+      order, stillShort: left(f.short - f.arrived), waiting,
     };
   }
   if (inBin && (inBin.quantity > 0 || inBin.unverified)) {
     return {
       main: { type: 'check_problem_bin', taskId: inBin.taskId },
       order,
-      stillShort: inBin.unverified ? null : Math.max(0, f.short - inBin.quantity),
+      stillShort: inBin.unverified ? null : left(f.short - inBin.quantity),
       waiting,
     };
   }
   if (f.onTheWay >= f.short) {
     return { main: { type: 'on_the_way', poId: f.canPurchase ? f.onTheWayPoId : null }, order: null, stillShort: 0, waiting };
   }
-  const uncovered = f.short - f.onTheWay;
+  const uncovered = left(f.short - f.onTheWay);
   if (!f.canPurchase) return { main: null, order: null, stillShort: uncovered, waiting: waiting ?? 'waiting_for_stock' };
   if (!order) {
     return {
@@ -98,11 +109,11 @@ export function resolveStockNextStep(f: StockNextStepFacts): StockNextStep {
       order: null, stillShort: 0, waiting,
     };
   }
-  // An open count or a below-zero record may change the figures: check it first.
+  // An open count, a below-zero record or stock not counted yet may change the figures: check it first.
   if (f.stockRecord && f.stockRecord.type !== 'count_in_bin' && (f.stockRecord.type !== 'count' || f.stockRecord.warning)) {
     return { main: f.stockRecord, order, stillShort: uncovered, waiting };
   }
-  return { main: { type: 'order', quantity: f.toOrder }, order: null, stillShort: 0, waiting };
+  return { main: { type: 'order', quantity }, order: null, stillShort: 0, waiting };
 }
 
 /**
@@ -122,6 +133,8 @@ function withSuggestion(f: StockNextStepFacts, low: StockMainStep | null): Pick<
   if (started) return { main: f.draft > 0 ? { type: 'open_draft', poId: f.draftPoId } : { type: 'open_plan' }, order: null };
   return { main: { type: 'order', quantity }, order: null };
 }
+
+const inProblemBin = ({ problemBin }: StockNextStepFacts) => problemBin !== null && (problemBin.quantity > 0 || problemBin.unverified);
 
 /** Low with no order waiting: use what is already coming first, then offer Order without a quantity. */
 function lowStockStep(f: StockNextStepFacts): StockMainStep | null {

@@ -101,3 +101,21 @@ describe('INV-01 — first-use stock destination', () => {
     [[0, 12], '/inventory/items'], // a fast seller the low-stock list would hide
   ])('%j opens %s', (available, route) => expect(firstUseStockDestination(available)).toBe(route));
 });
+
+describe('Release D, D6 — not counted yet', () => {
+  const uncounted = { uncounted: true, stockRecord: { type: 'opening_count' as const, warning: false as const } };
+  const freely = { order: { quantity: null }, stillShort: null };
+  it.each<[string, Partial<StockNextStepFacts>, object]>([
+    ['Count first, Order second without a quantity, and the gap is not known', {}, { main: uncounted.stockRecord, ...freely }],
+    ['arrived stock still comes first', { arrived: 4, arrivedPoId: 'po', toOrder: 6 }, { main: { type: 'receive' }, ...freely }],
+    ['Problem Bin still comes first', { problemBin: bin }, { main: { type: 'check_problem_bin' }, ...freely }],
+    ['an open count comes first', { stockRecord: { type: 'open_count', countTaskId: 'c', warning: false } }, { main: { type: 'open_count' }, ...freely }],
+    ['an operator gets no owner action and no guess', { canPurchase: false, stockRecord: null }, { main: null, order: null, stillShort: null }],
+    ['on the way still covers it', { onTheWay: 10, toOrder: 0 }, { main: { type: 'on_the_way' }, order: null }],
+    ['a started purchase is finished', { draft: 10, draftPoId: 'd', toOrder: 0 }, { main: { type: 'open_draft', poId: 'd' } }],
+    ['no order waits: Count first, and buying stays possible', { short: 0, toOrder: 0, idle: 'enough' }, { main: uncounted.stockRecord, order: { quantity: null } }],
+    ['a forecast never puts a number on it', { short: 0, toOrder: 0, idle: 'enough', suggested: 7 }, { main: uncounted.stockRecord, order: { quantity: null } }],
+  ])('%s', (_name, over, expected) => {
+    expect(resolveStockNextStep(facts({ ...uncounted, ...over }))).toMatchObject(expected);
+  });
+});

@@ -50,15 +50,15 @@
 //     per-batch deadlines exist.
 
 import { orderReference } from '@lasyncro/shared';
-import { type ChangeEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { SpotlightCoachMark } from '@lasyncro/shared/ui';
+import { useRef, type ChangeEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { MetricGrid, SpotlightCoachMark, SortHeader } from '@lasyncro/shared/ui';
 import { useSpotlight } from '../../hooks/useSpotlight';
 import { useSearchParams } from 'react-router-dom';
 import { Box, Typography, CircularProgress, Checkbox, useTheme, Collapse } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
 import { Clock, Flag, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { useFreeScanViewState } from '../../runtime/freeScan/useFreeScanViewState';
-import { EntityDetailModal } from '@lasyncro/shared/ui';
+import { EntityDetailModal, FilterChipGroup, ListPagination, ListSearchField } from '@lasyncro/shared/ui';
 import { OrderDetailModalBody } from '../orders/OrderDetailModalBody';
 import { useOrderItemPanel } from '../orders/useOrderItemPanel';
 import { BatchDetailModalBody } from './BatchDetailModalBody';
@@ -66,7 +66,7 @@ import {
   getAgeLabel, 
   getBlockerReason, 
   getConstraintLabel, 
-  useConstrainedOrders 
+  useConstrainedOrders, type ConstrainedOrder,
 } from '../orders/useConstrainedOrders';
 import {
   useOrderPool,
@@ -81,10 +81,14 @@ import { comparePoolOrders, type PoolSortField } from './orderPoolSorting';
 import { useCancelBatch, usePickBatches } from '../wms/usePickBatches';
 import { useWmsOperators } from '../wms/useWmsOperators';
 import { useLiveCapacity } from '../wms/useWmsAnalytics';
+import { PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 // ---------------------------------------------------------------------------
 // Formatting + bucketing helpers (pure, render-independent)
 // ---------------------------------------------------------------------------
+
+/** The most the constrained-orders endpoint returns at once. */
+const BLOCKED_READ_LIMIT = 100;
 
 /** USD currency formatter for held/at-risk revenue figures. */
 const fmt$ = (value: number): string =>
@@ -136,6 +140,11 @@ const ageHoursFrom = (iso: string): number =>
 /** Pool headings and rows share these, so each figure sits under its own heading. */
 const POOL_COLUMNS = { xs: '44px 44px minmax(0, 1fr) 44px 44px 48px', lg: '44px 44px minmax(0,1fr) 48px 48px 62px' };
 
+const POOL_FILTERS = [{ key: 'priority' as const, label: 'Priority' }, { key: 'sla_breached' as const, label: 'SLA breached' }];
+
+/** A button that looks like the content it wraps. */
+const PLAIN_BUTTON = { font: 'inherit', color: 'inherit', textAlign: 'left', bgcolor: 'transparent', border: 0, cursor: 'pointer' } as const;
+
 const formatSkippedOrder = (order: SkippedReleaseOrder): string => {
   const orderLabel = orderReference(order.external_order_name, order.external_order_id, order.order_id);
 
@@ -150,11 +159,17 @@ const formatNewlyBlockedOrder = (order: NewlyBlockedOrder): string =>
 // Page component
 // ---------------------------------------------------------------------------
 
+/** An explicit lane wins; a link that only names a constraint opens Blocked. */
+function laneFromLink(lane: string | null, constraint: string | null): 'blocked' | 'pool' | null {
+  if (lane) return lane === 'blocked' ? 'blocked' : 'pool';
+  return BLOCKED_REASON_KEYS.includes(constraint as BlockedReasonKey) ? 'blocked' : null;
+}
+
 export default function OrderFlowPage() {
   const theme = useTheme();
 
   // --- Data hooks -----------------------------------------------------------
-  const constrainedQuery = useConstrainedOrders({ limit: 50 });
+  const constrainedQuery = useConstrainedOrders({ limit: BLOCKED_READ_LIMIT });
   const orderPoolQuery = useOrderPool();
   const pickBatchesQuery = usePickBatches({ refetchInterval: 10_000 });
   const liveCapacityQuery = useLiveCapacity();
@@ -243,14 +258,20 @@ export default function OrderFlowPage() {
    * has its own correct, tested "Package returned" handling and depends on
    * receiving these rows.
    */
+  // One card per order, as the map counts them: the endpoint returns a row per open decision.
+  const orderRows = useMemo(() => {
+    const byOrder = new Map<string, ConstrainedOrder>();
+    for (const row of constrainedQuery.data?.data ?? []) if (!byOrder.has(row.order_id)) byOrder.set(row.order_id, row);
+    return [...byOrder.values()];
+  }, [constrainedQuery.data]);
   const blockedOrders = useMemo(
-    () => (constrainedQuery.data?.data ?? []).filter((order) => {
+    () => orderRows.filter((order) => {
       const isReturnedUndeliveredGuard =
         order.constraint_type === 'operational' && order.block_type === 'returned_undelivered';
       const hasOtherRealBlocker = (order.other_blocker_types?.length ?? 0) > 0;
       return !isReturnedUndeliveredGuard || hasOtherRealBlocker;
     }),
-    [constrainedQuery.data],
+    [orderRows],
   );
   const poolOrders = useMemo(() => orderPoolQuery.data?.orders ?? [], [orderPoolQuery.data]);
   const batches = useMemo(() => pickBatchesQuery.data?.batches ?? [], [pickBatchesQuery.data]);
@@ -263,23 +284,16 @@ export default function OrderFlowPage() {
   // is_shipping_sla_breached flag. See cta-deeplink-playbook.md §3 — these
   // are intentionally NOT the same as bucketByCpt/CptBucket below, which is
   // a separate, capacity-relative concept.
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const constraintParam = searchParams.get('constraint');
+  const laneParam = searchParams.get('lane');
   const urgencyFilter = searchParams.get('urgency') === 'sla_breach';
   // ISS-RQ-02: revenue_at_risk deep-link context — no order filtering, banner only.
   const revenueBlockedContext = searchParams.get('context') === 'revenue_blocked';
 
-  // --- Cross-linking: pool cell → pool-table filter ------------------------
-  // Clicking a POOL cell filters the pool table to that bucket.
-  const [cptFilter, setCptFilter] = useState<{ bucket: CptBucket; stage: 'pool' } | null>(null);
   /**
    * OF-01/02/03 (2026-07-02) — Order Pool sort/filter/pagination
    * ----------------------------------------------------------------
-   * Deliberately separate from cptFilter above — that's a cross-link
-   * mechanism driven by clicking a matrix cell elsewhere on the page
-   * (see cta-deeplink-playbook.md §5), not an in-table operator control.
-   * These are new, genuinely in-table controls, additive alongside it.
-   *
    * Sort fields deliberately exclude is_priority_flagged/
    * is_shipping_sla_breached — those are release-order flags already
    * fixed server-side (pickBatch.service.ts's
@@ -342,11 +356,6 @@ export default function OrderFlowPage() {
     });
   }, []);
 
-  const poolBucket = useCallback(
-    (o: PoolOrder): CptBucket => bucketByCpt(o.order_created_at, liveCapacityQuery.data?.hours_to_cpt ?? null),
-    [liveCapacityQuery.data],
-  );
-
   const filteredPool = useMemo(
     () => poolOrders.filter(o => {
       // ISS-OP-02: search filter — matches external order id or internal id prefix.
@@ -358,13 +367,12 @@ export default function OrderFlowPage() {
         if (!matchesId) return false;
       }
       return (
-        (!cptFilter || poolBucket(o) === cptFilter.bucket) &&
         (!urgencyFilter || o.is_shipping_sla_breached) &&
         (!statusFilter.has('priority') || o.is_priority_flagged) &&
         (!statusFilter.has('sla_breached') || o.is_shipping_sla_breached)
       );
     }),
-    [poolOrders, cptFilter, poolBucket, urgencyFilter, statusFilter, poolSearch],
+    [poolOrders, urgencyFilter, statusFilter, poolSearch],
   );
 
   // The operator's Age/Value/Lines/Units choice is a tiebreaker INSIDE a
@@ -379,9 +387,11 @@ export default function OrderFlowPage() {
   // slice), fine at today's low order volume but breaks at real scale.
   // Follows modules-ux-playbook.md §6's canonical pattern exactly.
   const poolTotalPages = Math.ceil(sortedPool.length / perPage);
+  // A release or refresh can shorten the list under the current page.
+  const shownPage = Math.min(page, Math.max(1, poolTotalPages));
   const visiblePool = useMemo(
-    () => sortedPool.slice((page - 1) * perPage, page * perPage),
-    [sortedPool, page, perPage],
+    () => sortedPool.slice((shownPage - 1) * perPage, shownPage * perPage),
+    [sortedPool, shownPage, perPage],
   );
 
   // --- Blocked column CPT-bucket indicator (overdue / today / ahead) -------
@@ -535,36 +545,60 @@ export default function OrderFlowPage() {
 
   // --- Header summary figures ----------------------------------------------
   const poolSummary = orderPoolQuery.data?.summary;
-  const blockedCount = blockedOrders.length;
-  const [lane, setLane] = useState<'blocked' | 'pool' | 'fulfillment'>('pool');
-  const currentLane = lane === 'blocked' && !blockedCount ? 'pool' : lane;
+  // A map station names its lane in the address; on a phone only one lane shows.
+  const [lane, setLane] = useState<'blocked' | 'pool' | 'fulfillment'>(() => laneFromLink(laneParam, constraintParam) ?? 'pool');
+  // P6-C C1: a new link on the same page moves the lane; the buttons stay free afterwards.
+  useEffect(() => {
+    const linked = laneFromLink(laneParam, constraintParam);
+    if (linked) setLane(linked);
+  }, [laneParam, constraintParam]);
+  // Hidden only on a confirmed empty read: loading and failure keep the panel,
+  // and a panel holding focus is not pulled away from the user.
+  const blockedPanel = useRef<HTMLDivElement>(null);
+  const fulfillmentPanel = useRef<HTMLDivElement>(null);
+  // The endpoint returns one page: a full one may leave orders out, so what it holds is only a minimum.
+  const blockedReadFull = (constrainedQuery.data?.data.length ?? 0) >= BLOCKED_READ_LIMIT;
+  const noBlocked = constrainedQuery.data !== undefined && !blockedReadFull && blockedOrders.length === 0;
+  const noBatches = pickBatchesQuery.data !== undefined && batches.length === 0;
+  const showBlocked = !noBlocked || !!blockedPanel.current?.contains(document.activeElement);
+  const showFulfillment = !noBatches || !!fulfillmentPanel.current?.contains(document.activeElement);
+  const currentLane = (lane === 'blocked' && !showBlocked) || (lane === 'fulfillment' && !showFulfillment) ? 'pool' : lane;
+  const lanes = (['blocked', 'pool', 'fulfillment'] as const).filter(name =>
+    name === 'pool' || (name === 'blocked' ? showBlocked : showFulfillment));
   const laneDisplay = (name: typeof lane) => ({ xs: currentLane === name ? 'flex' : 'none', lg: 'flex' });
-  const heldRevenue = blockedOrders.reduce((sum, order) => sum + Number(order.revenue ?? 0), 0);
-  const readyCount = orderPoolQuery.data?.eligible_order_count ?? poolOrders.length;
-  /**
-   * POOL-VIS-01: the page header states held revenue for blocked orders, so a
-   * merchant could see what was stuck in money terms but not what was ready to
-   * ship. Pool rows carry total_price (useOrderPool.ts:27) — a different field
-   * from blockedOrders.revenue, same meaning.
-   */
-  const releasableRevenue = poolOrders.reduce(
-    (sum, order) => sum + Number(order.total_price ?? 0), 0
-  );
-  const inBatchOrderCount = poolSummary?.in_batch_order_count ?? 0;
-  /**
-   * BL-06a (2026-08-09): falls back to 0, not blockedCount.
-   *
-   * blockedCount is blockedOrders.length — ALL constrained orders.
-   * blocked_count is constrained AND unbatched (wms.controller.ts:2540).
-   * Substituting one for the other made the chip display an
-   * all-constrained figure under a label promising an unbatched filter.
-   * A zero reads as "no data yet"; a wrong number under a precise label
-   * does not. Matches the sibling counts above and below, which already
-   * fall back to 0.
-   */
-  const poolBlockedCount = poolSummary?.blocked_count ?? 0;
-  const fulfilledCount = poolSummary?.fulfilled_count ?? 0;
-  const activeBatchCount = poolSummary?.active_batch_count ?? batches.length;
+  const laneColumns = showBlocked && showFulfillment ? '0.8fr 1.4fr 0.8fr'
+    : showBlocked ? 'minmax(0, 1fr) minmax(0, 2fr)'
+    : showFulfillment ? 'minmax(0, 2fr) minmax(0, 1fr)'
+    : 'minmax(0, 1fr)';
+  const soloPool = !showBlocked && !showFulfillment;
+  const linkedToEmptyBlocked = noBlocked && laneFromLink(laneParam, constraintParam) === 'blocked';
+  // Figures: undefined until their own read has answered. Unknown is never zero.
+  const figure = (label: string, value: number | string | undefined) =>
+    value === undefined ? { label, value: '—', unknown: true } : { label, value };
+  const hasBlocked = constrainedQuery.data !== undefined;
+  const hasPool = orderPoolQuery.data !== undefined;
+  // A full page with nothing to show cannot say how many there are.
+  const blockedKnown = hasBlocked && !(blockedReadFull && blockedOrders.length === 0);
+  const atLeast = (value: number | string) => blockedReadFull ? `${value}+` : value;
+  const headerMetrics = [
+    figure('Blocked', blockedKnown ? atLeast(blockedOrders.length) : undefined),
+    figure('Held revenue', blockedKnown ? atLeast(fmt$(blockedOrders.reduce((sum, order) => sum + Number(order.revenue ?? 0), 0))) : undefined),
+    figure('Ready to release', hasPool ? orderPoolQuery.data?.eligible_order_count ?? poolOrders.length : undefined),
+    // POOL-VIS-01: ready work in money terms, beside the held revenue.
+    figure('Releasable revenue', hasPool ? fmt$(poolOrders.reduce((sum, order) => sum + Number(order.total_price ?? 0), 0)) : undefined),
+    figure('Active batches', poolSummary?.active_batch_count ?? (pickBatchesQuery.data ? batches.length : undefined)),
+    figure('Fulfilled', poolSummary?.fulfilled_count),
+  ];
+  const clearFilters = () => {
+    setPoolSearch('');
+    setStatusFilter(new Set());
+    setPage(1);
+    if (urgencyFilter) removeUrgencyLink();
+  };
+  const removeUrgencyLink = () => {
+    setPage(1);
+    setSearchParams(params => { const next = new URLSearchParams(params); next.delete('urgency'); return next; }, { replace: true });
+  };
 
   // --- Next-wave derived totals --------------------------------------------
   // D4: the filtered pool is the operator's working set. A hand-selection
@@ -626,6 +660,18 @@ export default function OrderFlowPage() {
     spotlightOrderFlowWave.isDismissed, spotlightOrderFlowWave.dismiss,
     spotlightOrderFlowBatch.isDismissed, spotlightOrderFlowBatch.dismiss,
   ]);
+
+  // One mark, placed in whichever panel is on screen.
+  const coachMark = (
+    <SpotlightCoachMark
+      title={fulfillmentCoach.title}
+      body={fulfillmentCoach.body}
+      isDismissed={fulfillmentCoach.isDismissed}
+      onDismiss={fulfillmentCoach.dismiss}
+      step={fulfillmentCoach.step}
+      totalSteps={2}
+    />
+  );
 
   // --- Selection + release handlers ----------------------------------------
   const toggleSelect = useCallback((id: string) => {
@@ -729,74 +775,29 @@ export default function OrderFlowPage() {
     <Box
       sx={{
         bgcolor: 'var(--bg)',
-        height: '100%',
+        height: { lg: '100%' },
         display: 'flex',
         flexDirection: 'column',
       }}
     >
       <Box
         sx={{
-          p: { xs: 1.5, lg: '20px 28px' },
+          ...PAGE_FRAME,
           display: 'flex',
           flexDirection: 'column',
-          flex: 1,
-          minHeight: 0,
+          flex: { lg: 1 },
+          minHeight: { lg: 0 },
         }}
       >
-        {/* ---------- Header: title + live summary + pool-filter chip ---------- */}
-        <Box
-          sx={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            mb: 2,
-            flexShrink: 0,
-          }}
-        >
-          <Box>
-            <Typography
-              sx={{
-                fontSize: 26,
-                fontWeight: 700,
-                color: 'var(--ink)',
-                lineHeight: 1.1,
-                letterSpacing: '-0.02em',
-                mb: 0.375,
-              }}
-            >
-              Order Flow
-            </Typography>
-
-            <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
-              {isLoading
-                ? 'Loading live order flow…'
-                : `${blockedCount} blocked · ${fmt$(heldRevenue)} held · ${readyCount} in order pool · ${activeBatchCount} batch${activeBatchCount !== 1 ? 'es' : ''} active`}
-            </Typography>
-
-            {/* Active pool filter (set by clicking a pool cell in the matrix). */}
-            {cptFilter && (
-              <Box
-                onClick={() => setCptFilter(null)}
-                sx={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 0.75,
-                  mt: 1,
-                  px: 1.25,
-                  py: 0.5,
-                  bgcolor: 'var(--accent-ghost)',
-                  border: '1px solid var(--accent-border)',
-                  borderRadius: '999px',
-                  cursor: 'pointer',
-                  fontSize: 12,
-                  color: 'var(--accent-text)',
-                  textTransform: 'capitalize',
-                }}
-              >
-                {cptFilter.bucket} · pool
-                <Box component="span" sx={{ fontSize: 14, lineHeight: 1, color: 'var(--ink-3)' }}>✕</Box>
-              </Box>
-            )}
+        {/* ---------- Header: title + live summary ---------- */}
+        <Box sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { xs: 'stretch', lg: 'center' }, gap: { xs: 1, lg: 3 }, mb: 1.5, flexShrink: 0 }}>
+          <Typography component="h1" sx={{ ...PAGE_TITLE, flexShrink: 0 }}>
+            Order Flow
+          </Typography>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            {isLoading
+              ? <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>Loading live order flow…</Typography>
+              : <MetricGrid oneRow metrics={headerMetrics} />}
           </Box>
         </Box>
 
@@ -808,8 +809,8 @@ export default function OrderFlowPage() {
               alignItems: 'center',
               gap: 1.5,
               px: 2,
-              py: 1.25,
-              mb: 3,
+              py: 0.75,
+              mb: 1,
               bgcolor: 'var(--accent-ghost)',
               border: '1px solid var(--accent-border)',
               borderRadius: '10px',
@@ -835,8 +836,8 @@ export default function OrderFlowPage() {
               alignItems: 'flex-start',
               gap: 1.5,
               px: 2,
-              py: 1.25,
-              mb: 3,
+              py: 0.75,
+              mb: 1,
               bgcolor: 'var(--surface)',
               border: '1px solid var(--rule)',
               borderRadius: '10px',
@@ -851,7 +852,7 @@ export default function OrderFlowPage() {
             <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: 'var(--warning-ink)', flexShrink: 0, mt: 0.625 }} />
 
             <Box sx={{ flex: 1 }}>
-              <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-2)' }}>
+              <Typography component="span" sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-2)', mr: 0.75 }}>
                 <Box component="span" sx={{ fontWeight: 600, color: 'var(--ink)' }}>
                   {newlyBlocked.length} order{newlyBlocked.length !== 1 ? 's' : ''} moved to Blocked
                 </Box>
@@ -859,7 +860,7 @@ export default function OrderFlowPage() {
                 {newlyBlocked.slice(0, 3).map(formatNewlyBlockedOrder).join(', ')}
                 {newlyBlocked.length > 3 && ` +${newlyBlocked.length - 3} more`}
               </Typography>
-              <Typography sx={{ fontSize: 12.5, fontWeight: 300, color: 'var(--ink-3)', mt: 0.5 }}>
+              <Typography component="span" sx={{ fontSize: 12.5, fontWeight: 300, color: 'var(--ink-3)' }}>
                 There isn't enough stock in a pickable location to fill{' '}
                 {newlyBlocked.length !== 1 ? 'these orders' : 'this order'}. Find{' '}
                 {newlyBlocked.length !== 1 ? 'them' : 'it'} under Blocked Orders → Out of Stock.
@@ -899,8 +900,8 @@ export default function OrderFlowPage() {
               alignItems: 'center',
               gap: 1.5,
               px: 2,
-              py: 1.25,
-              mb: 3,
+              py: 0.75,
+              mb: 1,
               bgcolor: 'var(--accent-ghost)',
               border: '1px solid var(--accent-border)',
               borderRadius: '10px',
@@ -922,29 +923,29 @@ export default function OrderFlowPage() {
             Rendered only when ?urgency=sla_breach or ?constraint=* is present.
             Tells the first-time user what they are seeing and what the one action is.
             Dismissible per-session via local state (no persistence needed). */}
-          {!isLoading && !intentBannerDismissed && (urgencyFilter || !!constraintParam || revenueBlockedContext) && (          <Box
+          {!isLoading && !intentBannerDismissed && (urgencyFilter || (!noBlocked && (!!constraintParam || revenueBlockedContext))) && (          <Box
             sx={{
               display: 'flex',
               alignItems: 'flex-start',
               justifyContent: 'space-between',
               gap: 2,
               px: 2,
-              py: 1.5,
-              mb: 2,
+              py: 0.75,
+              mb: 1,
               bgcolor: 'var(--surface)',
               border: '1px solid var(--rule)',
               borderRadius: '10px',
             }}
           >
             <Box>
-              <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', mb: 0.375 }}>
+              <Typography component="span" sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', mr: 1 }}>
                 {urgencyFilter
                   ? 'These orders have missed their shipping window.'
                   : revenueBlockedContext
                   ? 'Revenue is being held by constrained orders.'
                   : 'These orders are blocked by a constraint.'}
               </Typography>
-              <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', lineHeight: 1.6 }}>
+              <Typography component="span" sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)' }}>
                 {urgencyFilter
                   ? 'Select them in the Order Pool and release a wave — operators will pick and ship today. This clears the SLA alert.'
                   : revenueBlockedContext
@@ -953,30 +954,31 @@ export default function OrderFlowPage() {
               </Typography>
             </Box>
             <Box
+              component="button" type="button" aria-label="Dismiss"
               onClick={() => setIntentBannerDismissed(true)}
-              sx={{ flexShrink: 0, cursor: 'pointer', color: 'var(--ink-3)', '&:hover': { color: 'var(--ink)' }, mt: 0.25 }}
+              sx={{ flexShrink: 0, cursor: 'pointer', color: 'var(--ink-3)', '&:hover': { color: 'var(--ink)' }, p: 0.25, border: 0, bgcolor: 'transparent' }}
             >
               <X size={14} />
             </Box>
           </Box>
         )}
-        {/* ---------- Working body: bounded operational board ---------- */}
+        {/* ---------- Working body: one scrolling page below lg, a bounded board from lg ---------- */}
           {!isLoading && (
             <Box
               sx={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 2,
-                flex: 1,
-                minHeight: 0,
-                overflow: 'hidden',
+                gap: 1,
+                flex: { lg: 1 },
+                minHeight: { lg: 0 },
+                overflow: { lg: 'hidden' },
               }}
             >
               <Box
                 sx={{
-                  flex: 1,
-                  minHeight: 0,
-                  overflow: 'hidden',
+                  flex: { lg: 1 },
+                  minHeight: { lg: 0 },
+                  overflow: { lg: 'hidden' },
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 1.5,
@@ -991,7 +993,7 @@ export default function OrderFlowPage() {
                     alignItems: 'flex-start',
                     gap: 1.5,
                     px: 2,
-                    py: 1.375,
+                    py: 0.75,
                     bgcolor: 'var(--accent-ghost)',
                     border: '1px solid var(--accent-border)',
                     borderRadius: '12px',
@@ -1048,30 +1050,33 @@ export default function OrderFlowPage() {
                 columns (Blocked / Pool / Fulfillment) render side-by-side
                 instead of stacked. Legacy banner/grid/table/Drawer UI has
                 been fully removed (Phase 4b complete). */}
-                <Box role="group" aria-label="Order Flow lanes" sx={{ display: { xs: 'flex', lg: 'none' }, gap: 0.5 }}>
-                  {(['blocked', 'pool', 'fulfillment'] as const).map(name => {
-                    if (name === 'blocked' && !blockedCount) return null;
-                    const label = name === 'blocked' ? 'Blocked' : name === 'pool' ? 'Order Pool' : 'Fulfillment';
-                    return <Box key={name} component="button" type="button" aria-pressed={currentLane === name}
-                      onClick={() => setLane(name)} sx={{ flex: 1, minWidth: 0, minHeight: 44, px: 0.5,
-                        font: 'inherit', fontSize: 13, borderRadius: '8px', border: '1px solid var(--rule)',
-                        color: 'var(--ink)', bgcolor: currentLane === name ? 'var(--accent-ghost)' : 'var(--surface)' }}>
-                      {label}
-                    </Box>;
-                  })}
-                </Box>
+                {linkedToEmptyBlocked && (
+                  <Typography sx={{ fontSize: 12.5, color: 'var(--ink-3)' }}>No blocked orders.</Typography>
+                )}
+                {lanes.length > 1 && (
+                  <Box role="group" aria-label="Order Flow lanes" sx={{ display: { xs: 'flex', lg: 'none' }, gap: 0.5 }}>
+                    {lanes.map(name => (
+                      <Box key={name} component="button" type="button" aria-pressed={currentLane === name}
+                        onClick={() => setLane(name)} sx={{ flex: 1, minWidth: 0, minHeight: 44, px: 0.5,
+                          font: 'inherit', fontSize: 13, borderRadius: '8px', border: '1px solid var(--rule)',
+                          color: 'var(--ink)', bgcolor: currentLane === name ? 'var(--accent-ghost)' : 'var(--surface)' }}>
+                        {name === 'blocked' ? 'Blocked' : name === 'pool' ? 'Order Pool' : 'Fulfillment'}
+                      </Box>
+                    ))}
+                  </Box>
+                )}
                 <Box
                   sx={{
                     display: 'grid',
-                    gridTemplateRows: 'minmax(0, 1fr)',
+                    gridTemplateRows: { lg: 'minmax(0, 1fr)' },
                     gridTemplateColumns: {
                       xs: 'minmax(0, 1fr)',
-                      lg: blockedCount > 0 ? '0.8fr 1.4fr 0.8fr' : 'repeat(2, minmax(0, 1fr))',
+                      lg: laneColumns,
                     },
                     gap: 1.5,
                     alignItems: 'stretch',
-                    flex: 1,
-                    minHeight: 0,
+                    flex: { lg: 1 },
+                    minHeight: { lg: 0 },
                   }}
                 >
 
@@ -1079,9 +1084,10 @@ export default function OrderFlowPage() {
                     (target mockup's "Blocked orders" column) — now the sole Blocked
                     UI; the legacy banner/Drawer it was verified alongside is removed.
                     OF-UX-01: the operational board is viewport-bounded; each
-                    primary column owns its vertical scrolling. */}
-                {blockedCount > 0 && (
+                    primary column owns its vertical scrolling from lg. Below lg the page scrolls. */}
+                {showBlocked && (
                   <Box
+                    ref={blockedPanel}
                     sx={{
                       bgcolor: 'var(--surface)',
                       border: '1px solid var(--rule)',
@@ -1090,19 +1096,31 @@ export default function OrderFlowPage() {
                       display: laneDisplay('blocked'), minWidth: 0,
                       flexDirection: 'column',
                       gap: 1,
-                      minHeight: 0,
+                      minHeight: { lg: 0 },
                     }}
                   >
                    <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)', flexShrink: 0 }}>
                       Blocked orders
                     </Typography>
-                    <Box sx={{ flex: 1, overflowY: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    {!hasBlocked && (
+                      <Typography sx={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
+                        {constrainedQuery.isError ? 'Couldn’t load blocked orders.' : 'Loading blocked orders…'}
+                      </Typography>
+                    )}
+                    {blockedReadFull && (
+                      <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>
+                        {blockedOrders.length > 0 ? 'Not all blocked orders are loaded. These counts are minimums.' : 'Not all blocked orders are loaded.'}
+                      </Typography>
+                    )}
+                    <Box sx={{ flex: { lg: 1 }, overflowY: { lg: 'auto' }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column', gap: 1 }}>
                     {orderedBlockedReasonKeys.map((key) =>
                       blockedByReason[key].length > 0 && (
                         <Box key={key} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
                           <Box
+                            component="button" type="button" aria-expanded={activeExpandedReason === key}
                             onClick={() => setExpandedReason(key)}
                             sx={{
+                              ...PLAIN_BUTTON, p: 0, minHeight: 28,
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'space-between',
@@ -1112,7 +1130,7 @@ export default function OrderFlowPage() {
                             }}
                           >
                             <Typography sx={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--accent-text)' }}>
-                              {getConstraintLabel(key)} · {blockedByReason[key].length}
+                              {getConstraintLabel(key)} · {atLeast(blockedByReason[key].length)}
                             </Typography>
                             <ChevronDown
                               size={14}
@@ -1127,9 +1145,11 @@ export default function OrderFlowPage() {
                             <Box sx={{ display: 'flex', flexDirection:'column', gap: 0.5 }}>
                               {(revealedGroups.has(key) ? blockedByReason[key] : blockedByReason[key].slice(0, TRIAGE_PREVIEW_LIMIT)).map((order) => (
                                 <Box
+                                  component="button" type="button"
                                   key={order.order_id}
                                   onClick={() => setSelectedOrderId(order.order_id)}
                                   sx={{
+                                    ...PLAIN_BUTTON,
                                     border: '1px solid var(--rule)',
                                     borderRadius: '10px',
                                     p: '10px 12px',
@@ -1241,8 +1261,9 @@ export default function OrderFlowPage() {
                             */}
                             {blockedByReason[key].length > TRIAGE_PREVIEW_LIMIT && (
                               <Box
+                                component="button" type="button"
                                 onClick={() => toggleRevealed(key)}
-                                sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, px: 2.5, py: 1.125, borderTop: '1px solid var(--rule)', cursor: 'pointer', color: 'var(--accent-text)', '&:hover': { opacity: 0.75 } }}
+                                sx={{ ...PLAIN_BUTTON, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, px: 2.5, py: 1.125, borderTop: '1px solid var(--rule)', cursor: 'pointer', color: 'var(--accent-text)', '&:hover': { opacity: 0.75 } }}
                               >
                                 <Typography sx={{ fontSize: 11, fontWeight: 500 }}>
                                   {revealedGroups.has(key) ? 'Show less' : `See ${blockedByReason[key].length - TRIAGE_PREVIEW_LIMIT} more`}
@@ -1271,90 +1292,30 @@ export default function OrderFlowPage() {
                     bgcolor: 'var(--surface)',
                     border: '1px solid var(--rule)',
                     borderRadius: '14px',
-                    overflow: 'hidden',
-                    display: laneDisplay('pool'), minWidth: 0, minHeight: 0,
+                    overflow: { lg: 'hidden' },
+                    display: laneDisplay('pool'), minWidth: 0, minHeight: { lg: 0 },
                     flexDirection: 'column',
                   }}
                 >
-                    <Box sx={{ p: '12px 14px', borderBottom: '1px solid var(--rule)' }}>
-                      <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>
-                        Order pool · {readyCount} ready · {fmt$(releasableRevenue)} releasable
-                      </Typography>
-                      <Typography sx={{ fontSize: 11, fontWeight: 300, color: 'var(--ink-4)', mt: 0.25 }}>
-                        Ready to release. Stock is checked and set aside when released.
-                      </Typography>
-
-                    {/*
-                        POOL-VIS-01: rendered as a plain count strip, NOT pills.
-                        These four were styled as bordered pills directly above
-                        the OF-02 Priority / SLA breached chips, which are real
-                        onClick toggles — two visually identical rows, one
-                        interactive, one not. Counts state facts; chips filter.
-
-                        `Ready` was dropped: the header one line above already
-                        carries it as the panel's headline figure.
-
-                        `In batch` moved out of this group. The other counts all
-                        share pbo.lasyncro_order_id IS NULL and partition
-                        unbatched orders; in_batch_order_count is deliberately
-                        the complement (wms.controller.ts:3143), so grouping it
-                        with them implied a sum that does not exist.
-                      */}
-                      <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', mt: 1 }}>
-                        {[
-                          { label: 'Blocked · unbatched', value: poolBlockedCount },
-                          { label: 'Fulfilled', value: fulfilledCount },
-                        ].map(({ label, value }) => (
-                          <Box key={label} sx={{ display: 'inline-flex', alignItems: 'baseline', gap: 0.5 }}>
-                            <Typography sx={{ fontSize: 10, fontWeight: 400, color: 'var(--ink-4)' }}>
-                              {label}
-                            </Typography>
-                            <Typography sx={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-2)' }}>
-                              {value}
-                            </Typography>
-                          </Box>
-                        ))}
+                    {/* One wrapping row: heading, filters, search, release. */}
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, px: '14px', py: 1, borderBottom: '1px solid var(--rule)' }}>
+                      <Box sx={{ mr: 0.5 }}>
+                        <Typography sx={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-3)' }}>
+                          Order pool
+                        </Typography>
+                        <Typography sx={{ fontSize: 11, color: 'var(--ink-3)' }}>Stock is checked at release.</Typography>
                       </Box>
-                    {/*
-                      OF-02 (2026-07-02): in-table status filter chips —
-                      additive alongside cptFilter (that's a cross-link
-                      from clicking a matrix cell elsewhere, not an
-                      in-table control — see state comment above). These
-                      are simple operator-toggled filters on data already
-                      shown inline as row badges (Priority/SLA breached).
-                    */}
-                    <Box sx={{ display: 'flex', gap: 0.75, mt: 1, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
-                        {([
-                          { key: 'priority' as const, label: 'Priority' },
-                          { key: 'sla_breached' as const, label: 'SLA breached' },
-                        ]).map(({ key, label }) => {
-                          const active = statusFilter.has(key);
-                          return (
-                            <Box
-                              key={key}
-                              component="button" type="button" aria-pressed={active}
-                              onClick={() => toggleStatusFilter(key)}
-                              sx={{
-                                display: 'inline-flex', alignItems: 'center', gap: 0.5,
-                                px: 1.25, py: 0.375, minHeight: 44, fontSize: 12, fontWeight: 600,
-                                border: '1px solid', borderRadius: '999px', cursor: 'pointer',
-                                borderColor: active ? 'var(--accent)' : 'var(--ink-3)',
-                                bgcolor: active ? 'var(--accent-ghost)' : 'var(--surface)',
-                                color: active ? 'var(--accent)' : 'var(--ink-2)',
-                                transition: 'border-color 0.12s, color 0.12s',
-                                '&:hover': { borderColor: 'var(--accent)', color: 'var(--accent-text)' },
-                              }}
-                            >
-                              <Box sx={{
-                                width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-                                bgcolor: active ? 'var(--accent)' : 'transparent',
-                                border: active ? 'none' : '1px solid var(--ink-3)',
-                              }} />
-                              {label}
-                            </Box>
-                          );
-                        })}
+                      <FilterChipGroup label="Pool filters" options={POOL_FILTERS} active={statusFilter} onSelect={toggleStatusFilter} />
+                      {urgencyFilter && (
+                        <Box component="button" type="button" aria-label="Remove SLA breached link filter" onClick={removeUrgencyLink}
+                          sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, px: 1.25, py: 0.5, font: 'inherit', fontSize: 12, cursor: 'pointer',
+                            bgcolor: 'var(--accent-ghost)', border: '1px solid var(--accent-border)', borderRadius: '999px', color: 'var(--accent-text)',
+                            '@media (pointer: coarse)': { minHeight: 44 } }}>
+                          SLA breached from link <X size={12} aria-hidden />
+                        </Box>
+                      )}
+                      <Box sx={{ flex: '1 1 180px', minWidth: 0 }}>
+                        <ListSearchField label="Search by order number…" value={poolSearch} onChange={(value) => { setPoolSearch(value); setPage(1); }} />
                       </Box>
                       <Box
                         component="button"
@@ -1366,7 +1327,7 @@ export default function OrderFlowPage() {
                         disabled={releaseDisabled}
                         onClick={handleRelease}
                         sx={{
-                          flexShrink: 0, minHeight: 44, px: '14px', py: '7px',
+                          flexShrink: 0, ml: 'auto', minHeight: 32, '@media (pointer: coarse)': { minHeight: 44 }, px: '14px', py: '7px',
                           border: 0, borderRadius: '8px',
                           bgcolor: 'var(--accent)', color: 'var(--accent-ink)',
                           fontSize: 12, fontWeight: 600,
@@ -1391,24 +1352,10 @@ export default function OrderFlowPage() {
                       </Box>
                     </Box>
 
-                    {/* ISS-OP-02: order search input */}
-                    <Box
-                      component="input"
-                      placeholder="Search by order number…"
-                      value={poolSearch}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                        setPoolSearch(e.target.value);
-                        setPage(1);
-                      }}
-                      sx={{
-                        mt: 1, width: '100%', minHeight: 44, boxSizing: 'border-box', px: 1.25, py: 0.625,
-                        bgcolor: 'var(--bg)', border: '1px solid var(--rule)',
-                        borderRadius: '8px', color: 'var(--ink)',
-                        fontSize: 12, fontFamily: 'inherit', outline: 'none',
-                        '&::placeholder': { color: 'var(--ink-4)' },
-                      }}
-                    />
-                  </Box>
+                  {/* The first coaching step lives here while there is no Fulfillment panel. */}
+                  {!showFulfillment && (
+                    <Box sx={{ px: '14px' }}>{coachMark}</Box>
+                  )}
 
                   {/* OF-10 (2026-07-21): Release CTA moved to the filter-chips
                       row above. Multi-select operator picker (previously
@@ -1424,14 +1371,15 @@ export default function OrderFlowPage() {
                       gap: { xs: 0.5, lg: 1 },
                       alignItems: 'center',
                       px: { xs: 0.75, lg: 1.5 },
-                      py: 1.25,
+                      py: 0,
                       borderBottom: '1px solid var(--rule)',
                       bgcolor: 'var(--bg-2)',
                     }}
                   >
                     <Checkbox
                       size="small"
-                      sx={{ p: 0, width: 44, height: 44 }}
+                      sx={{ p: 0, width: 44, height: 32, '@media (pointer: coarse)': { height: 44 } }}
+                      inputProps={{ 'aria-label': 'Select all orders' }}
                       checked={filteredPool.length > 0 && selectedOrders.length === filteredPool.length}
                       indeterminate={selectedOrders.length > 0 && selectedOrders.length < filteredPool.length}
                       onChange={toggleSelectAll}
@@ -1467,73 +1415,29 @@ export default function OrderFlowPage() {
                       { label: 'Units', field: 'units' as const },
                       { label: 'Age', field: 'age' as const },
                     ]).map(({ label, field }) => (
-                      <Box
-                        key={label}
-                        component="button" type="button" onClick={() => handleSort(field)}
-                        sx={{ display: 'flex', alignItems: 'center', gap: 0.5, cursor: 'pointer', minHeight: 44, px: 0, bgcolor: 'transparent', border: 0 }}
-                      >
-                        <Typography
-                          sx={{
-                            fontSize: { xs: 10, lg: 10 },
-                            fontWeight: 500,
-                            letterSpacing: { xs: 0, lg: '0.06em' },
-                            textTransform: 'uppercase',
-                            color: sortField === field ? 'var(--accent)' : 'var(--ink-4)',
-                          }}
-                        >
-                          {label}
-                        </Typography>
-                        {sortField === field && (
-                          <Typography sx={{ fontSize: 9, color: 'var(--accent-text)' }}>
-                            {sortDir === 'asc' ? '↑' : '↓'}
-                          </Typography>
-                        )}
-                      </Box>
+                      <SortHeader key={label} label={label} active={sortField === field} dir={sortDir} onClick={() => handleSort(field)} />
                     ))}
                   </Box>
 
-                  <Box sx={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
+                  <Box sx={{ flex: { lg: 1 }, overflowY: { lg: 'auto' }, minHeight: { lg: 0 } }}>
                     {poolOrders.length === 0 && (
-                        <Box sx={{ px: 3, py: 5, textAlign: 'center' }}>
-                          {orderPoolQuery.data?.empty_reason === 'ALL_ELIGIBLE_ORDERS_ALREADY_BATCHED' ? (
-                            <>
-                              <Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)', mb: 0.75 }}>
-                                Release pool is clear
-                              </Typography>
-                              <Typography sx={{ fontSize: 12.5, fontWeight: 300, color: 'var(--ink-4)', maxWidth: 360, mx: 'auto', lineHeight: 1.6 }}>
-                                All eligible orders have already been released into active batch work.
-                                There are no more orders waiting to be released right now.
-                              </Typography>
-
-                              <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, flexWrap: 'wrap', mt: 2 }}>
-                                <Box sx={{ px: 1.25, py: 0.625, borderRadius: '999px', border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)' }}>
-                                  <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-3)' }}>
-                                    {orderPoolQuery.data?.summary?.in_batch_order_count ?? 0} in batch
-                                  </Typography>
-                                </Box>
-                                <Box sx={{ px: 1.25, py: 0.625, borderRadius: '999px', border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)' }}>
-                                  <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-3)' }}>
-                                    {orderPoolQuery.data?.summary?.active_batch_count ?? 0} active batch
-                                  </Typography>
-                                </Box>
-                                <Box sx={{ px: 1.25, py: 0.625, borderRadius: '999px', border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)' }}>
-                                  <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-3)' }}>
-                                    {orderPoolQuery.data?.summary?.ready_for_release_count ?? 0} ready for release
-                                  </Typography>
-                                </Box>
-                              </Box>
-
-                              <Typography sx={{ fontSize: 11.5, fontWeight: 300, color: 'var(--ink-4)', mt: 2 }}>
-                                Check the Fulfillment column to continue batch work.
-                              </Typography>
-                            </>
-                          ) : (
-                            <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-4)' }}>
-                              No orders are ready for release right now.
-                            </Typography>
-                          )}
+                      <Typography sx={{ px: 3, py: 3, textAlign: 'center', fontSize: 13, color: 'var(--ink-3)' }}>
+                        {!hasPool
+                          ? orderPoolQuery.isError ? 'Couldn’t load the order pool.' : 'Loading the order pool…'
+                          : orderPoolQuery.data?.empty_reason === 'ALL_ELIGIBLE_ORDERS_ALREADY_BATCHED'
+                          ? 'Release pool is clear. All eligible orders are in active batches.'
+                          : 'No orders are ready for release right now.'}
+                      </Typography>
+                    )}
+                    {poolOrders.length > 0 && filteredPool.length === 0 && (
+                      <Box sx={{ px: 3, py: 3, display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                        <Typography sx={{ fontSize: 13, color: 'var(--ink-3)' }}>No orders match these filters.</Typography>
+                        <Box component="button" type="button" onClick={clearFilters}
+                          sx={{ ...PLAIN_BUTTON, width: 'auto', fontSize: 12, fontWeight: 600, color: 'var(--accent-text)', minHeight: 32 }}>
+                          Clear filters
                         </Box>
-                      )}
+                      </Box>
+                    )}
 
                     {visiblePool.map((order) => {
                       const isSelected = selected.has(order.lasyncro_order_id);
@@ -1550,7 +1454,7 @@ export default function OrderFlowPage() {
                             gap: { xs: 0.5, lg: 1 },
                             alignItems: 'center',
                             px: { xs: 0.75, lg: 1.5 },
-                            py: 1.375,
+                            py: 0,
                             borderTop: '1px solid var(--rule)',
                             cursor: 'pointer',
                             bgcolor: isSelected ? 'var(--accent-ghost)' : 'transparent',
@@ -1560,6 +1464,7 @@ export default function OrderFlowPage() {
                           <Checkbox
                             size="small"
                             sx={{ p: 0, width: 44, height: 44 }}
+                            inputProps={{ 'aria-label': `Select order ${orderReference(order.external_order_name, order.external_order_id, order.lasyncro_order_id)}` }}
                             checked={isSelected}
                             onChange={(event) => {
                               event.stopPropagation();
@@ -1587,7 +1492,9 @@ export default function OrderFlowPage() {
                           </Box>
 
                           <Box component="button" type="button" sx={{ minWidth: 0, minHeight: 44, textAlign: 'left', border: 0,
-                            bgcolor: 'transparent', p: 0, overflowWrap: 'anywhere' }}>
+                            bgcolor: 'transparent', p: 0, overflowWrap: 'anywhere',
+                            // With the pool at full width, reference and value share a line.
+                            ...(soloPool ? { display: { lg: 'flex' }, alignItems: 'baseline', gap: 1.5 } : {}) }}>
                             <Typography
                               sx={{
                                 fontSize: 13,
@@ -1604,12 +1511,12 @@ export default function OrderFlowPage() {
                             <Typography sx={{ fontSize: 11.5, fontWeight:500, color: 'var(--ink-3)', mt: 0.125 }}>
                               {fmtOrderValue(Number(order.total_price), order.currency)}
                               {order.is_priority_flagged && (
-                                <Box component="span" sx={{ color: 'var(--accent-text)', ml: 0.75, fontSize: 9.5, fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
+                                <Box component="span" sx={{ color: 'var(--accent-text)', ml: 0.75, fontSize: 11, fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
                                   Priority
                                 </Box>
                               )}
                               {order.is_shipping_sla_breached && (
-                                <Box component="span" sx={{ color: 'var(--accent-text)', ml: 0.75, fontSize: 9.5, fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
+                                <Box component="span" sx={{ color: 'var(--accent-text)', ml: 0.75, fontSize: 11, fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
                                   SLA breached
                                 </Box>
                               )}
@@ -1640,52 +1547,9 @@ export default function OrderFlowPage() {
                       );
                     })}
                   </Box>
-                  {/*
-                    OF-03 (2026-07-02): pagination footer — was fully
-                    unbounded (no .slice(), rendered every filtered
-                    order regardless of count). Compact variant of
-                    modules-ux-playbook.md §6's canonical pattern —
-                    page-size selector omitted here (column is narrow,
-                    10/25/50/100 chips wouldn't fit; sortedPool.length
-                    is realistically small at real order-pool volumes
-                    compared to e.g. Catalog's product list). Prev/Next
-                    + page count only. Only renders when there's more
-                    than one page — avoids empty chrome at low volume.
-                  */}
+                  {/* OF-03: ten per page, no size choice. Shown only past one page. */}
                   {poolTotalPages > 1 && (
-                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: '14px', py: 1, borderTop: '1px solid var(--rule)', bgcolor: 'var(--bg)' }}>
-                      <Typography sx={{ fontSize: 11, color: 'var(--ink-4)' }}>
-                        Page {page} of {poolTotalPages}
-                      </Typography>
-                      <Box sx={{ display: 'flex', gap: 0.5 }}>
-                        <Box
-                          component="button" type="button" disabled={page <= 1}
-                          onClick={() => page > 1 && setPage((p) => p - 1)}
-                          sx={{
-                            px: 1.25, py: 0.375, minHeight: 44, borderRadius: '6px',
-                            cursor: page > 1 ? 'pointer' : 'not-allowed',
-                            border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)',
-                            fontSize: 11, color: page > 1 ? 'var(--ink-3)' : 'var(--ink-4)',
-                            opacity: page > 1 ? 1 : 0.4,
-                          }}
-                        >
-                          ← Prev
-                        </Box>
-                        <Box
-                          component="button" type="button" disabled={page >= poolTotalPages}
-                          onClick={() => page < poolTotalPages && setPage((p) => p + 1)}
-                          sx={{
-                            px: 1.25, py: 0.375, minHeight: 44, borderRadius: '6px',
-                            cursor: page < poolTotalPages ? 'pointer' : 'not-allowed',
-                            border: '0.5px solid var(--rule)', bgcolor: 'var(--surface)',
-                            fontSize: 11, color: page < poolTotalPages ? 'var(--ink-3)' : 'var(--ink-4)',
-                            opacity: page < poolTotalPages ? 1 : 0.4,
-                          }}
-                        >
-                          Next →
-                        </Box>
-                      </Box>
-                    </Box>
+                    <ListPagination page={shownPage} perPage={perPage} total={sortedPool.length} noun="orders" onPage={setPage} />
                   )}
                 </Box>
 
@@ -1700,7 +1564,9 @@ export default function OrderFlowPage() {
                     the path's destination, not a state any card will show as
                     current. Stalled-batch highlighting deferred to Phase 3b
                     pending the alerts-hook audit. */}
+                {showFulfillment && (
                 <Box
+                  ref={fulfillmentPanel}
                   sx={{
                     bgcolor: 'var(--surface)',
                     border: '1px solid var(--rule)',
@@ -1709,30 +1575,22 @@ export default function OrderFlowPage() {
                     display: laneDisplay('fulfillment'), minWidth: 0,
                     flexDirection: 'column',
                     gap: 1,
-                    minHeight: 0,
+                    minHeight: { lg: 0 },
                   }}
                 >
                   <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)', flexShrink: 0 }}>
-                    Fulfillment · {batches.length} active
+                    Fulfillment
                   </Typography>
 
-                  {/* ONB-ORD1: persistent coach slot, sits above the (scrollable)
-                      batch list so it never scrolls away. Same DOM position across
-                      all phases — copy swaps in place instead of unmounting. */}
-                  <SpotlightCoachMark
-                    title={fulfillmentCoach.title}
-                    body={fulfillmentCoach.body}
-                    isDismissed={fulfillmentCoach.isDismissed}
-                    onDismiss={fulfillmentCoach.dismiss}
-                    step={fulfillmentCoach.step}
-                    totalSteps={2}
-                  />
+                  {/* ONB-ORD1: persistent coach slot above the scrollable batch list. */}
+                  {coachMark}
 
-                  <Box sx={{ flex: 1, overflowY: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  <Box sx={{ flex: { lg: 1 }, overflowY: { lg: 'auto' }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {batches.length === 0 ? (
                     <Box sx={{ px: 1, py: 4, textAlign: 'center' }}>
-                      <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-4)' }}>
-                        No active batches. Released waves will appear here.
+                      <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
+                        {pickBatchesQuery.data !== undefined ? 'No active batches. Released waves will appear here.'
+                          : pickBatchesQuery.isError ? 'Couldn’t load batches.' : 'Loading batches…'}
                       </Typography>
                     </Box>
                   ) : (
@@ -1759,6 +1617,8 @@ export default function OrderFlowPage() {
                           aria-label={`Inspect batch ${batch.pick_batch_id.slice(0, 8).toUpperCase()}`}
                           onClick={() => setSelectedBatchId(batch.pick_batch_id)}
                           onKeyDown={(event) => {
+                            // Keys pressed on the buttons inside the card are theirs.
+                            if (event.target !== event.currentTarget) return;
                             if (event.key === 'Enter' || event.key === ' ') {
                               event.preventDefault();
                               setSelectedBatchId(batch.pick_batch_id);
@@ -1793,6 +1653,7 @@ export default function OrderFlowPage() {
 
                               {batch.status === 'pending' && (
                                 <Box
+                                  component="button" type="button"
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     setCancelError(null);
@@ -1805,8 +1666,11 @@ export default function OrderFlowPage() {
                                     display: 'inline-flex',
                                     alignItems: 'center',
                                     justifyContent: 'center',
-                                    width: 22,
-                                    height: 22,
+                                    width: 24,
+                                    height: 24,
+                                    p: 0,
+                                    bgcolor: 'transparent',
+                                    '@media (pointer: coarse)': { width: 44, height: 44 },
                                     borderRadius: '6px',
                                     border: '0.5px solid var(--rule)',
                                     color: 'var(--ink-4)',
@@ -1899,11 +1763,13 @@ export default function OrderFlowPage() {
 
                               <Box sx={{ mt: 1, display: 'flex', justifyContent: 'flex-end', gap: 0.75 }}>
                                 <Box
+                                  component="button" type="button"
                                   onClick={() => {
                                     setCancelError(null);
                                     setCancelConfirmBatchId(null);
                                   }}
                                   sx={{
+                                    font: 'inherit', bgcolor: 'transparent', minHeight: 28,
                                     display: 'inline-flex',
                                     alignItems: 'center',
                                     px: 1.25,
@@ -1921,6 +1787,7 @@ export default function OrderFlowPage() {
                                 </Box>
 
                                 <Box
+                                  component="button" type="button" disabled={cancelBatch.isPending}
                                   onClick={() =>
                                     !cancelBatch.isPending &&
                                     void handleCancelBatch(batch.pick_batch_id)
@@ -1934,6 +1801,7 @@ export default function OrderFlowPage() {
                                     fontWeight: 600,
                                     color: theme.palette.common.white,
                                     bgcolor: theme.palette.error.main,
+                                    font: 'inherit', border: 0, minHeight: 28,
                                     borderRadius: '6px',
                                     cursor: cancelBatch.isPending ? 'not-allowed' : 'pointer',
                                     opacity: cancelBatch.isPending ? 0.55 : 1,
@@ -1953,7 +1821,8 @@ export default function OrderFlowPage() {
                   )}
                  </Box>
                 </Box>
-                
+                )}
+
                 </Box>
               </Box>
           </Box>

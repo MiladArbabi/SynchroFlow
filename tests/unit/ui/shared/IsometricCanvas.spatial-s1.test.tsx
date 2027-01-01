@@ -41,7 +41,7 @@ it.each(['Overview', 'Orders', 'Inventory', 'Floor Planning'])('%s presentation 
     zone('UNPLACED', { position_y: null }),
     zone('ORPHAN', { parent_location_code: 'UNKNOWN', position_x: 7 })];
   const original = JSON.stringify(zones);
-  render(<IsometricCanvas zones={zones} occupancy={screenName === 'Inventory' ? { RACK: { on_hand_quantity: 2 } } : undefined}
+  render(<IsometricCanvas zones={zones}
     occupancyPresentation={screenName === 'Overview' ? 'neutral' : undefined} />);
   expect(screen.getByText('1 location not placed on the floor')).toBeVisible();
   expect(screen.queryByText('LEGACY-CHILD', { selector: 'text' })).not.toBeInTheDocument();

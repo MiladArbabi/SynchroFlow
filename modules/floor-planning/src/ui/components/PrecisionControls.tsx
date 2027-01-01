@@ -1,11 +1,11 @@
 // modules/floor-planning/src/ui/components/PrecisionControls.tsx
 // MAP-02 M03 — the grid and snapping settings, and the align and distribute buttons.
-import { useState } from 'react';
-import { Box, Button, IconButton, Popover, Typography } from '@mui/material';
+import { useId, useState } from 'react';
+import { Box, Button, IconButton, Popover, TextField, Typography } from '@mui/material';
 import {
   AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween, AlignStartHorizontal, AlignStartVertical, AlignVerticalSpaceBetween, Grid3x3,
 } from 'lucide-react';
-import { GRID_SPACINGS, type ArrangeAction, type PrecisionSettings } from './precision.js';
+import { GRID_SPACINGS, type ArrangeAction, type ArrangePlan, type PrecisionSettings } from './precision.js';
 
 const FOCUS = { outline: '2px solid var(--accent-text)', outlineOffset: '1px' } as const;
 const ROW_SX = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, minHeight: 30, fontSize: 12, color: 'var(--ink)', cursor: 'pointer' } as const;
@@ -52,19 +52,78 @@ const ARRANGE = [
   ['horizontal', 'Distribute horizontally', AlignHorizontalSpaceBetween], ['vertical', 'Distribute vertically', AlignVerticalSpaceBetween],
 ] as const;
 
+const REASON_SX = { mt: 0.75, fontSize: 11, lineHeight: 1.4, color: 'var(--ink-3)' } as const;
+
 /** `reasons`: why an action is not possible now. Such a button stays reachable, so that hover, keyboard and touch all get the explanation. */
 export function ArrangeButtons({ count, disabled, reasons, onArrange }: { count: number; disabled: boolean; reasons: Partial<Record<ArrangeAction, string>>; onArrange: (action: ArrangeAction) => void }) {
+  const [explained, setExplained] = useState<ArrangeAction | null>(null);
+  const id = useId();
+  const why = (action: ArrangeAction) => reasons[action] ?? ((action === 'horizontal' || action === 'vertical') && count < 3 ? 'Select three or more to make the space between them equal.' : undefined);
+  const reason = explained && !disabled ? why(explained) : undefined;
   return (
-    <Box role="group" aria-label="Align and distribute" sx={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 0.5, mt: 0.75 }}>
+    <Box>
+    <Box role="group" aria-label="Align and distribute" onMouseLeave={() => setExplained(null)} sx={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 0.5, mt: 0.75 }}>
       {ARRANGE.map(([action, label, Icon]) => {
-        const tooFew = (action === 'horizontal' || action === 'vertical') && count < 3;
         return (
-          <IconButton key={action} size="small" aria-label={label} title={tooFew ? `${label}: select three or more` : reasons[action] ? `${label}: ${reasons[action]}` : label} disabled={disabled || tooFew} aria-disabled={reasons[action] ? true : undefined} onClick={() => onArrange(action)}
+          <IconButton key={action} size="small" aria-label={label} title={why(action) ? `${label}: ${why(action)}` : label} disabled={disabled} aria-disabled={why(action) ? true : undefined} onClick={() => onArrange(action)}
+            aria-describedby={reason && explained === action ? id : undefined}
+            onMouseEnter={() => setExplained(action)} onFocus={() => setExplained(action)} onBlur={() => setExplained(null)}
             sx={{ height: 30, borderRadius: '6px', border: '1px solid var(--rule-2)', color: 'var(--ink-2)', '&[aria-disabled="true"]': { opacity: 0.4 }, '&:hover': { borderColor: 'var(--ink-3)', bgcolor: 'transparent' }, '&.Mui-focusVisible': FOCUS }}>
             <Icon size={15} aria-hidden />
           </IconButton>
         );
       })}
+    </Box>
+    {reason && <Typography id={id} data-testid="arrange-reason" sx={REASON_SX}>{reason}</Typography>}
+    </Box>
+  );
+}
+
+type GapAxis = 'x' | 'y';
+export type GapState = { gap: number | 'mixed' } | { reason: string };
+const gapText = (state: GapState) => 'gap' in state && state.gap !== 'mixed' ? String(state.gap) : '';
+
+/**
+ * P2-4: the space between edges, in metres. Typing previews it; Enter or leaving the field saves it once, Escape puts
+ * everything back. `onPreview` returns why a value is not possible, and shows nothing then.
+ */
+export function GapFields({ gaps, disabled, onPreview, onCommit, onCancel }: {
+  gaps: Record<GapAxis, GapState>; disabled: boolean; onPreview: (axis: GapAxis, gap: number) => ArrangePlan; onCommit: () => void; onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState<{ axis: GapAxis; text: string; error: string | null } | null>(null);
+  const errorId = useId();
+  const change = (axis: GapAxis, text: string) => {
+    const value = /^\d*(?:[.,]\d{0,3})?$/.test(text) && /\d/.test(text) ? Number(text.replace(',', '.')) : NaN;
+    // An empty field is not a value yet: the locations stand where they were.
+    if (!Number.isFinite(value)) { onCancel(); setDraft({ axis, text, error: text.trim() ? 'Enter 0 or more, in metres.' : null }); return; }
+    const plan = onPreview(axis, value);
+    setDraft({ axis, text, error: 'reason' in plan ? plan.reason : null });
+  };
+  const finish = (save: boolean) => { if (!draft) return; if (save && !draft.error) onCommit(); else onCancel(); setDraft(null); };
+  const field = (axis: GapAxis, label: string) => {
+    const state = gaps[axis], mine = draft?.axis === axis ? draft : null, reason = 'reason' in state ? state.reason : null;
+    return (
+      <TextField size="small" label={`${label} (m)`} value={mine ? mine.text : gapText(state)} disabled={!!reason && !mine} title={reason ?? undefined} error={!!mine?.error}
+        placeholder={'gap' in state && state.gap === 'mixed' ? 'Mixed' : '–'} InputLabelProps={{ shrink: true }}
+        inputProps={{ readOnly: disabled, inputMode: 'decimal', autoComplete: 'off', 'aria-describedby': mine?.error ? errorId : undefined, style: { fontSize: 12, height: 14 } }}
+        onChange={event => change(axis, event.target.value)} onBlur={() => finish(true)}
+        onKeyDown={event => {
+          if (event.key === 'Enter') { event.preventDefault(); if (!draft?.error) finish(true); }
+          else if (event.key === 'Escape' && draft) { event.preventDefault(); event.stopPropagation(); finish(false); }
+          else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            const text = mine?.text ?? gapText(state);
+            if (disabled || !text.trim()) return; // different gaps have no number to start from
+            const from = Number(text.replace(',', '.')) || 0, step = (event.shiftKey ? 100 : 10) * (event.key === 'ArrowUp' ? 1 : -1);
+            change(axis, String(Math.max(0, Math.round(from * 1000) + step) / 1000));
+          }
+        }} />
+    );
+  };
+  return (
+    <Box role="group" aria-label="Space between">
+      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1, mt: 1.25 }}>{field('x', 'Horizontal gap')}{field('y', 'Vertical gap')}</Box>
+      {draft?.error && <Typography id={errorId} role="status" data-testid="gap-error" sx={{ ...REASON_SX, color: 'var(--critical-text)' }}>{draft.error}</Typography>}
     </Box>
   );
 }

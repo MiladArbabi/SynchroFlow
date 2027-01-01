@@ -19,6 +19,7 @@
 // - ['wms', 'batches']
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hideRefused, readUnlessRefused, type Refused } from '../../utils/refusedRead';
 import { axiosInstance } from 'api/axiosConfig';
 
 export interface PoolOrder {
@@ -118,15 +119,12 @@ export interface ReleaseBatchResult {
  * acquisition while the decision is unresolved/denied.
  */
 export function useOrderPool(enabled = true) {
-  return useQuery<OrderPool>({
+  return hideRefused(useQuery<OrderPool | Refused>({
     enabled,
     queryKey: ['wms', 'order-pool'],
-    queryFn: async () => {
-      const { data } = await axiosInstance.get('/api/v1/wms/order-pool');
-      return data;
-    },
+    queryFn: () => readUnlessRefused<OrderPool>(async () => (await axiosInstance.get('/api/v1/wms/order-pool')).data),
     refetchInterval: 30_000,
-  });
+  }));
 }
 
 export function useSetPriority() {

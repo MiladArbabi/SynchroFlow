@@ -441,10 +441,10 @@ describe('Settings → Connections', () => {
     renderPage('/settings/connections?connection=shopify&tab=privacy');
 
     expect(await screen.findByRole('status', { name: '1 privacy request needs attention' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Download for review' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download data' })).toBeInTheDocument();
   });
 
-  it('F3-08: expired export exposes only authoritative regeneration', async () => {
+  it('F3-08: an old outstanding request stays downloadable, without an expiry', async () => {
     const requestId = '22222222-2222-4222-8222-222222222222';
     mockGet.mockImplementation((url: string) => {
       if (url === '/api/v1/settings/shop/privacy-requests') {
@@ -453,7 +453,7 @@ describe('Settings → Connections', () => {
           topic: 'customers/data_request',
           status: 'REVIEW_REQUIRED',
           attempt_count: 1,
-          error_code: 'REVIEW_WINDOW_EXPIRED',
+          error_code: null,
           review_available_until: new Date(Date.now() - 60_000).toISOString(),
           review_downloaded_at: null,
           created_at: new Date().toISOString(),
@@ -462,15 +462,12 @@ describe('Settings → Connections', () => {
       }
       return Promise.resolve({ data: status('CONNECTED') });
     });
-    mockPost.mockResolvedValue({ status: 202, data: { status: 'ESCALATED', errorCode: 'REVIEW_WINDOW_EXPIRED' } });
 
     renderPage(`/settings/connections?connection=shopify&tab=privacy&request=${requestId}`);
 
-    expect(await screen.findByText('Download expired.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Request help' }));
-    await waitFor(() => expect(mockPost).toHaveBeenCalledWith(
-      `/api/v1/settings/shop/privacy-requests/${requestId}/retry`,
-    ));
+    expect(await screen.findByRole('button', { name: 'Download data' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: '1 privacy request needs attention' })).toBeInTheDocument();
+    expect(screen.queryByText(/expire/i)).not.toBeInTheDocument();
   });
 });
 

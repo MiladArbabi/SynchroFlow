@@ -19,6 +19,8 @@
 // to [start_at, now]; a period's end_at is its calendar boundary, so the
 // current period's end_at lies in the future.
 
+import { resolveShopTimezone } from '../shop/shopClock.service.js';
+
 const SUPPORTED_DAYS = [7, 30, 90] as const;
 const DEFAULT_VARIANT_TITLE = 'Default Title';
 const UNTITLED_VARIANT = 'Untitled variant';
@@ -86,17 +88,9 @@ function dateFormatter(timezone: string): Intl.DateTimeFormat {
   return formatter;
 }
 
-/** The shop's IANA zone when valid; otherwise 'UTC' (null, empty, unknown or fixed-offset strings). */
+/** The shop's timezone as the shared resolver reads it; otherwise 'UTC', which the page names. */
 export function resolveAnalyticsTimezone(timezone: string | null | undefined): string {
-  const candidate = typeof timezone === 'string' ? timezone.trim() : '';
-  // IANA names only — reject fixed offsets such as "+01:00" that newer ICU builds accept.
-  if (!candidate || /^[+-]/.test(candidate)) return FALLBACK_TIMEZONE;
-  try {
-    dateFormatter(candidate);
-    return candidate;
-  } catch {
-    return FALLBACK_TIMEZONE;
-  }
+  return resolveShopTimezone(timezone) ?? FALLBACK_TIMEZONE;
 }
 
 // ─── Calendar dates ──────────────────────────────────────────────────────────

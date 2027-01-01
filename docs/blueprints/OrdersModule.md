@@ -55,7 +55,7 @@ The module must eliminate three operator pain points:
 
 ### Typography hierarchy (operational modules)
 
-- Page title: DM Sans 22px / weight 500
+- Page title: see UX-CONSISTENCY-01 (the earlier 22px value is superseded)
 - Signal line: DM Sans 13px / `var(--ink-3)`
 - Section labels: 10px / weight 500 / 0.08em letterSpacing / uppercase / `var(--ink-4)`
 - Table headers: 10px / weight 500 / 0.08em letterSpacing / uppercase

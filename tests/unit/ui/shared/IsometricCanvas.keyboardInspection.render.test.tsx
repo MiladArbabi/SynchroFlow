@@ -93,9 +93,9 @@ describe('IsometricCanvas keyboard inspection — inspectable bin', () => {
     expect(onSelect).toHaveBeenLastCalledWith('A-1');
     expect(pinnedCard()).toHaveAttribute('data-pinned', 'true');
     expect(target).toHaveAttribute('aria-pressed', 'true');
-    // VISUAL-SEMANTICS-01: a dashed line means work in progress, so a selection is a solid ink outline above the structures.
-    // VC10: the ink edge of its shelf, not a box around it.
-    expect(document.querySelector('[data-selection="A-1"]')).toHaveAttribute('stroke', 'var(--ink)');
+    // P6-A supersedes the ink edge of VC10: a selection has no outline of its own. It keeps full strength.
+    expect(document.querySelector('[data-selection]')).toBeNull();
+    expect(document.querySelector('[data-location-code="A-1"]')).toHaveAttribute('opacity', '1');
 
     fireEvent.keyDown(target, { key: 'Enter' });
     expect(onSelect).toHaveBeenLastCalledWith(null);

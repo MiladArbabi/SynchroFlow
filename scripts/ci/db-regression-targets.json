@@ -17,6 +17,7 @@
     "layouts",
     "lifecycle",
     "navigation",
+    "onboarding",
     "operational-episode",
     "ops-console",
     "order-nexus",
@@ -696,6 +697,14 @@
           "--",
           "--testPathPatterns",
           "(tests/integration/billing/commercial\\-surface\\-api\\.test\\.ts|tests/integration/billing/shopify\\-app\\-pricing\\-reconciliation\\.test\\.ts|tests/integration/billing/shopify\\-oauth\\-commercial\\-reconciliation\\.test\\.ts|tests/integration/billing/shopify\\-trial\\-expiry\\-purchase\\-race\\-gh1226\\.test\\.ts|tests/integration/billing/stripe\\-invoice\\-period\\-fi002\\.test\\.ts|tests/integration/billing/stripe\\-payment\\-state\\-access\\-w1\\.test\\.ts|tests/integration/billing/stripe\\-subscription\\-freshness\\-w1\\.test\\.ts|tests/integration/billing/subscription\\-transition\\-precondition\\-gh1226\\.test\\.ts|tests/integration/wms/shipped\\-order\\-commercial\\-enforcement\\.test\\.ts|tests/integration/workers/billing\\-overage\\-outbox\\-dispatcher\\.retry\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/settings/carrier\\-cutoff\\-p6b\\.test\\.ts|tests/integration/settings/shop\\-timezone\\-p6b\\-c2\\.test\\.ts|tests/integration/shopify/revenue\\-consistency\\-p6b\\-c3\\.test\\.ts|tests/integration/shopify/shop\\-timezone\\-ingestion\\-p6b\\-c2\\.test\\.ts|tests/integration/suppliers/supplier\\-performance\\-d2\\.test\\.ts)$"
         ]
       ],
       "domain": "cross-domain",
@@ -738,7 +747,12 @@
         "tests/integration/billing/stripe-subscription-freshness-w1.test.ts",
         "tests/integration/billing/subscription-transition-precondition-gh1226.test.ts",
         "tests/integration/wms/shipped-order-commercial-enforcement.test.ts",
-        "tests/integration/workers/billing-overage-outbox-dispatcher.retry.test.ts"
+        "tests/integration/workers/billing-overage-outbox-dispatcher.retry.test.ts",
+        "tests/integration/settings/carrier-cutoff-p6b.test.ts",
+        "tests/integration/settings/shop-timezone-p6b-c2.test.ts",
+        "tests/integration/shopify/revenue-consistency-p6b-c3.test.ts",
+        "tests/integration/shopify/shop-timezone-ingestion-p6b-c2.test.ts",
+        "tests/integration/suppliers/supplier-performance-d2.test.ts"
       ],
       "consumers": [],
       "consumerEvidence": {},
@@ -903,6 +917,14 @@
           "--",
           "--testPathPatterns",
           "(tests/integration/floor-planning/bin-occupancy-inventory-inspection\\.test\\.ts|tests/integration/floor-planning/location-address-labels-mi-d24\\.test\\.ts|tests/integration/floor-planning/rack-level-positions-mi-d13\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/floor\\-planning/access\\-space\\.p5\\.test\\.ts|tests/integration/floor\\-planning/canonical\\-address\\-collision\\.slice1\\.test\\.ts|tests/integration/floor\\-planning/layout\\-group\\-map05\\.test\\.ts|tests/integration/floor\\-planning/location\\-label\\-state\\.slice2\\.test\\.ts|tests/integration/floor\\-planning/location\\-lifecycle\\-map\\.slice3\\.test\\.ts|tests/integration/floor\\-planning/single\\-label\\-preflight\\.slice4\\.test\\.ts|tests/integration/wms/canonical\\-address\\-scan\\.slice1\\.test\\.ts)$"
         ]
       ],
       "domain": "floor-planning",
@@ -917,14 +939,24 @@
         "tests/unit/services/location-product.mi-d08.test.ts",
         "tests/unit/services/rack-levels.mi-d13.test.ts",
         "tests/unit/services/warehouse-label-layout-c04.test.ts",
-        "tests/unit/services/warehouse-label-long-address.mi-d24-closure.test.ts"
+        "tests/unit/services/warehouse-label-long-address.mi-d24-closure.test.ts",
+        "tests/integration/floor-planning/access-space.p5.test.ts",
+        "tests/integration/floor-planning/canonical-address-collision.slice1.test.ts",
+        "tests/integration/floor-planning/layout-group-map05.test.ts",
+        "tests/integration/floor-planning/location-label-state.slice2.test.ts",
+        "tests/integration/floor-planning/location-lifecycle-map.slice3.test.ts",
+        "tests/integration/floor-planning/single-label-preflight.slice4.test.ts",
+        "tests/integration/wms/canonical-address-scan.slice1.test.ts"
       ],
       "consumers": [],
       "consumerEvidence": {},
       "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
       "releaseApplicability": "full-certification-and-development",
       "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
-      "fixtureDependencies": []
+      "fixtureDependencies": [
+        "../wms/pick-assign-sf-01.fixture",
+        "./pick-assign-sf-01.fixture"
+      ]
     },
     "global-search-integrity": {
       "job": "regression-floor-execution",
@@ -999,6 +1031,14 @@
           "--",
           "--testPathPatterns",
           "(tests/integration/entitlements/account\\-standing\\-plan\\-access\\-01\\.test\\.ts|tests/integration/entitlements/require\\-capability\\.test\\.ts|tests/integration/entitlements/team\\-seats\\-plan\\-access\\-01\\.test\\.ts|tests/integration/entitlements/trial\\-expiry\\-commercial\\-state\\-freshness\\.test\\.ts|tests/integration/floor\\-planning/plan\\-access\\-01\\.test\\.ts|tests/integration/migrations/membership\\-seat\\-selection\\-0294\\.migration\\.test\\.ts)$"
+        ],
+        [
+          "npm",
+          "run",
+          "test:integration",
+          "--",
+          "--testPathPatterns",
+          "(tests/integration/alerts/notification\\-dispatch\\-recipients\\-d4a\\.test\\.ts|tests/integration/alerts/operational\\-alert\\-destinations\\-d4c\\.test\\.ts|tests/integration/alerts/operational\\-alert\\-lifecycle\\-d4b\\-review\\.test\\.ts|tests/integration/alerts/operational\\-alert\\-lifecycle\\-d4b\\.test\\.ts|tests/integration/alerts/operational\\-alert\\-lifecycle\\-d4c\\.test\\.ts|tests/integration/alerts/problem\\-center\\-identity\\-d4b\\.test\\.ts|tests/integration/returns/returns\\-intake\\-stow\\-integrity\\.test\\.ts|tests/integration/returns/returns\\-supplier\\-attribution\\-d2\\.test\\.ts|tests/integration/wms/dispatch\\-truth\\-p6b\\-c1\\.test\\.ts|tests/integration/wms/recoverable\\-shortages\\.p5b\\-s4\\.test\\.ts|tests/integration/wms/warehouse\\-intelligence\\.p5b\\.test\\.ts)$"
         ]
       ],
       "domain": "wms-custody",
@@ -1046,7 +1086,18 @@
         "tests/integration/entitlements/team-seats-plan-access-01.test.ts",
         "tests/integration/entitlements/trial-expiry-commercial-state-freshness.test.ts",
         "tests/integration/floor-planning/plan-access-01.test.ts",
-        "tests/integration/migrations/membership-seat-selection-0294.migration.test.ts"
+        "tests/integration/migrations/membership-seat-selection-0294.migration.test.ts",
+        "tests/integration/alerts/notification-dispatch-recipients-d4a.test.ts",
+        "tests/integration/alerts/operational-alert-destinations-d4c.test.ts",
+        "tests/integration/alerts/operational-alert-lifecycle-d4b-review.test.ts",
+        "tests/integration/alerts/operational-alert-lifecycle-d4b.test.ts",
+        "tests/integration/alerts/operational-alert-lifecycle-d4c.test.ts",
+        "tests/integration/alerts/problem-center-identity-d4b.test.ts",
+        "tests/integration/returns/returns-intake-stow-integrity.test.ts",
+        "tests/integration/returns/returns-supplier-attribution-d2.test.ts",
+        "tests/integration/wms/dispatch-truth-p6b-c1.test.ts",
+        "tests/integration/wms/recoverable-shortages.p5b-s4.test.ts",
+        "tests/integration/wms/warehouse-intelligence.p5b.test.ts"
       ],
       "consumers": [],
       "consumerEvidence": {},
@@ -1055,7 +1106,8 @@
       "sourceDependencyPolicy": "static-import-closure; unresolved source impact selects full certification",
       "fixtureDependencies": [
         "./pick-assign-sf-01.fixture",
-        "./receive-recovery-sync-eligibility.fixture"
+        "./receive-recovery-sync-eligibility.fixture",
+        "../wms/pick-assign-sf-01.fixture"
       ]
     }
   },
@@ -1468,6 +1520,18 @@
           "tests/integration/wms/shipped-order-commercial-enforcement.test.ts",
           "tests/integration/workers/billing-overage-outbox-dispatcher.retry.test.ts"
         ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/settings/carrier-cutoff-p6b.test.ts",
+          "tests/integration/settings/shop-timezone-p6b-c2.test.ts",
+          "tests/integration/shopify/revenue-consistency-p6b-c3.test.ts",
+          "tests/integration/shopify/shop-timezone-ingestion-p6b-c2.test.ts",
+          "tests/integration/suppliers/supplier-performance-d2.test.ts"
+        ]
       }
     ],
     "Run Shopify privacy security contracts": [
@@ -1577,6 +1641,20 @@
           "tests/integration/floor-planning/location-address-labels-mi-d24.test.ts",
           "tests/integration/floor-planning/rack-level-positions-mi-d13.test.ts"
         ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/floor-planning/access-space.p5.test.ts",
+          "tests/integration/floor-planning/canonical-address-collision.slice1.test.ts",
+          "tests/integration/floor-planning/layout-group-map05.test.ts",
+          "tests/integration/floor-planning/location-label-state.slice2.test.ts",
+          "tests/integration/floor-planning/location-lifecycle-map.slice3.test.ts",
+          "tests/integration/floor-planning/single-label-preflight.slice4.test.ts",
+          "tests/integration/wms/canonical-address-scan.slice1.test.ts"
+        ]
       }
     ],
     "Run Global Search integrity regressions": [
@@ -1667,6 +1745,24 @@
           "tests/integration/entitlements/trial-expiry-commercial-state-freshness.test.ts",
           "tests/integration/floor-planning/plan-access-01.test.ts",
           "tests/integration/migrations/membership-seat-selection-0294.migration.test.ts"
+        ]
+      },
+      {
+        "projects": [
+          "backend-integration"
+        ],
+        "tests": [
+          "tests/integration/alerts/notification-dispatch-recipients-d4a.test.ts",
+          "tests/integration/alerts/operational-alert-destinations-d4c.test.ts",
+          "tests/integration/alerts/operational-alert-lifecycle-d4b-review.test.ts",
+          "tests/integration/alerts/operational-alert-lifecycle-d4b.test.ts",
+          "tests/integration/alerts/operational-alert-lifecycle-d4c.test.ts",
+          "tests/integration/alerts/problem-center-identity-d4b.test.ts",
+          "tests/integration/returns/returns-intake-stow-integrity.test.ts",
+          "tests/integration/returns/returns-supplier-attribution-d2.test.ts",
+          "tests/integration/wms/dispatch-truth-p6b-c1.test.ts",
+          "tests/integration/wms/recoverable-shortages.p5b-s4.test.ts",
+          "tests/integration/wms/warehouse-intelligence.p5b.test.ts"
         ]
       }
     ]
@@ -1892,7 +1988,10 @@
       "layer": "L3",
       "protectedContract": "Location identity, labels, stock truth and rack geometry",
       "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
-      "fixtureDependencies": [],
+      "fixtureDependencies": [
+        "../wms/pick-assign-sf-01.fixture",
+        "./pick-assign-sf-01.fixture"
+      ],
       "releaseApplicable": true
     },
     "Run Global Search integrity regressions": {
@@ -1910,7 +2009,8 @@
       "requiredEnvironment": "disposable-postgres,restricted-runtime-role,blocked-egress",
       "fixtureDependencies": [
         "./pick-assign-sf-01.fixture",
-        "./receive-recovery-sync-eligibility.fixture"
+        "./receive-recovery-sync-eligibility.fixture",
+        "../wms/pick-assign-sf-01.fixture"
       ],
       "releaseApplicable": true
     }

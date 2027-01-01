@@ -20,7 +20,9 @@ import { PhoneTaskVisual } from './PhoneTaskVisual';
 import type { PhoneWorkflowProps } from './phoneTasks';
 
 interface Line { recount_line_id: string; lasyncro_variant_id: string; location_code: string; product_title: string | null; variant_title: string | null;
-  sku: string | null; image_url?: string | null; counted_quantity: number | null; counted_at: string | null; skipped_at: string | null; capture_required?: boolean; identity_sealed?: boolean }
+  sku: string | null; image_url?: string | null; counted_quantity: number | null; counted_at: string | null; skipped_at: string | null; capture_required?: boolean; identity_sealed?: boolean;
+  /** The values that name this line's bin and no other: its code, override and full address. */
+  location_scans?: string[] }
 /** The number being counted now. It is on this phone only, until it is saved. */
 interface Draft { lineId: string; quantity: number | null; scans: number; labels: string[];
   /** The number replaces one that is already saved. */
@@ -41,6 +43,9 @@ const nameOf = (item: { product_title: string | null; variant_title: string | nu
 const variantOf = (item: { product_title: string | null; variant_title: string | null }) =>
   item.product_title && item.variant_title && item.variant_title !== 'Default Title' ? item.variant_title : undefined;
 const isBin = (scanned: string, bin: string) => [bin.trim().toUpperCase(), `LOC-${bin.trim().toUpperCase()}`].includes(scanned.trim().toUpperCase());
+/** The server's list decides alone, by exact match; an empty list confirms nothing. Only an older server sends none. */
+const confirmsBin = (scanned: string, line: Line) =>
+  line.location_scans ? line.location_scans.includes(scanned) : isBin(scanned, line.location_code);
 const wholeNumber = (value: string) => /^\d{1,6}$/.test(value.trim()) ? Number(value) : null;
 
 const Pair = ({ children }: { children: ReactNode }) => <Box sx={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(0, 1fr)', gap: 1.25 }}>{children}</Box>;
@@ -246,7 +251,7 @@ export function PhoneCountPage({ session, task, generation, request, onFinished,
     setUnexpected(null);
     setCounted(null);
     if (step === 'bin') {
-      if (!isBin(value, bin!)) return no('rejection', `That’s not ${bin}`, `Go to ${bin} and scan it.`);
+      if (!confirmsBin(value, inBin[0])) return no('rejection', `That’s not ${bin}`, `Go to ${bin} and scan it.`);
       setAtBin(bin);
       return { accepted: true, feedback: { kind: 'success', title: `Bin ${bin}` } };
     }

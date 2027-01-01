@@ -93,16 +93,18 @@ export function isOutsideTruthIncident(task: Pick<ProblemTaskEvidence, 'source' 
 /**
  * Read-only. Caller must hold the task row lock and have the tenant context
  * set; this function never writes (it may take FOR SHARE order locks, see
- * findActivePackCycleOwner).
+ * findActivePackCycleOwner). lock=false only for READ ONLY figures, which
+ * decide nothing; every executing path locks.
  */
 export async function evaluateProblemResolutionEligibility(
   trx: Knex.Transaction,
   shopId: number,
   task: ProblemTaskEvidence,
-  action: ProblemResolutionAction
+  action: ProblemResolutionAction,
+  lock = true
 ): Promise<ProblemResolutionEligibility> {
   // SF-PACK-CYCLE-AUTHORITY-GUARD-001: an active Pack cycle owns its tasks.
-  if (await findActivePackCycleOwner(trx, shopId, task)) return deny('pack_cycle_owned');
+  if (await findActivePackCycleOwner(trx, shopId, task, lock)) return deny('pack_cycle_owned');
 
   if (task.source === 'pick' && task.exception_type === 'order_amended') {
     if (action !== 're_stow' || !task.source_exception_id || task.source_pick_exception_id) {
@@ -176,7 +178,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function findActivePackCycleOwner(
   trx: Knex.Transaction,
   shopId: number,
-  task: ProblemTaskEvidence
+  task: ProblemTaskEvidence,
+  lock = true
 ): Promise<{ orderId: string; cycleId: string } | null> {
   if (task.source !== 'pick' && task.source !== 'pack') return null;
   const ids = [...new Set([task.source_pick_exception_id, task.source_exception_id]
@@ -193,11 +196,13 @@ export async function findActivePackCycleOwner(
     .map((r: { lasyncro_order_id: string }) => r.lasyncro_order_id);
   if (orderIds.length === 0) return null;
 
-  await trx('order_warehouse_status')
-    .whereIn('lasyncro_order_id', orderIds)
-    .orderBy('lasyncro_order_id')
-    .forShare()
-    .select('lasyncro_order_id');
+  if (lock) {
+    await trx('order_warehouse_status')
+      .whereIn('lasyncro_order_id', orderIds)
+      .orderBy('lasyncro_order_id')
+      .forShare()
+      .select('lasyncro_order_id');
+  }
 
   const owner = await trx('pack_decision_requests as d')
     .join('order_warehouse_status as w', 'w.lasyncro_order_id', 'd.lasyncro_order_id')

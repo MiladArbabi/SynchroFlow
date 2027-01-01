@@ -25,6 +25,7 @@ export function buildCountReviewRows(tasks: readonly RecountTaskRow[]): OpsRow[]
       status: 'attention' as const,
       label: `${task.label}: count needs review`,
       tone: 'warning' as const,
+      groupKey: 'count-review',
       a11yLabel: 'warning severity',
       action: {
         kind: 'navigate' as const,

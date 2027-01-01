@@ -46,9 +46,10 @@ describe('VS01–VS03, VS07: stock is drawn at its exact address', () => {
       const own = span(shelf, 0), at = span(bin, 0);
       expect(at[0]).toBeGreaterThan(own[0]); expect(at[1]).toBeLessThan(own[1]);
       expect(span(bin, 1)[0]).toBeGreaterThan(span(shelf, 1)[0]);
-      // Open towards the aisle: the front is a low lip, the back a full wall.
-      const wall = (ys: number[]) => Math.abs(ys[0] - ys[3]);
-      expect(wall(side('front'))).toBeLessThan(wall(side('back')) * 0.6);
+      // A closed cardboard carton: a front and a lid, without an open back.
+      expect(side('front')).toHaveLength(4);
+      expect(side('lid')).toHaveLength(4);
+      expect(bin.querySelector('[data-bin-side="back"]')).toBeNull();
       expect(bin.querySelector('text')).toBeNull();
       expect(box(c, code).querySelectorAll('[data-unconfirmed]')).toHaveLength(0);
     }
@@ -143,7 +144,7 @@ describe('VS04, VS06: work colours the shelf itself, and nothing floats above th
     expect(Math.max(...a.map(along))).toBeLessThanOrEqual(Math.min(...b.map(along)));
   });
   it('VC16: only work that is new pulses, a set number of times, and not with reduced motion', () => {
-    const { container: c } = show(zones, { workStateByLocation: work, newWorkCodes: new Set(['A', 'R-L2']) });
+    const { container: c } = show(zones, { livePulses: true, workStateByLocation: work, newWorkCodes: new Set(['A', 'R-L2']) });
     const pulsing = (e: HTMLElement) => Array.from(e.querySelectorAll('[data-work-new]')).map(m => m.getAttribute('data-work')).sort();
     expect(pulsing(c)).toEqual(['A', 'R-L2']);
     expect((outline(c, 'A') as SVGElement).style.animation).toMatch(/ 2$| 2 /);
@@ -152,15 +153,15 @@ describe('VS04, VS06: work colours the shelf itself, and nothing floats above th
     cleanup();
     const original = window.matchMedia;
     window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} })) as unknown as typeof window.matchMedia;
-    try { expect(pulsing(show(zones, { workStateByLocation: work, newWorkCodes: new Set(['A']) }).container)).toEqual([]); } finally { window.matchMedia = original; }
+    try { expect(pulsing(show(zones, { livePulses: true, workStateByLocation: work, newWorkCodes: new Set(['A']) }).container)).toEqual([]); } finally { window.matchMedia = original; }
   });
   it('tells stock and work to a screen reader on the location and on the level', () => {
     show(zones, { workStateByLocation: work, stockByLocation: { A: 'stocked', B: 'empty', C: 'below' } });
     expect(screen.getByRole('button', { name: 'Inspect location A' })).toHaveAttribute('aria-description', 'Stock recorded. Action required');
-    expect(screen.getByRole('button', { name: 'Inspect location B' })).toHaveAttribute('aria-description', 'Confirmed empty. In progress');
+    expect(screen.getByRole('button', { name: 'Inspect location B' })).toHaveAttribute('aria-description', '0 units. In progress');
     expect(screen.getByRole('button', { name: 'Inspect location C' })).toHaveAttribute('aria-description', 'Stock discrepancy, recorded below zero. Needs attention');
-    expect(screen.getByRole('button', { name: 'Inspect location D' })).toHaveAttribute('aria-description', 'Stock unknown');
-    expect(screen.getByRole('button', { name: 'Inspect level 2 · R-L2' })).toHaveAttribute('aria-description', 'Stock unknown. Action required');
+    expect(screen.getByRole('button', { name: 'Inspect location D' })).toHaveAttribute('aria-description', 'No stock record');
+    expect(screen.getByRole('button', { name: 'Inspect level 2 · R-L2' })).toHaveAttribute('aria-description', 'No stock record. Action required');
   });
   it('VC09, VC11: what stands behind an open rack stays visible, so nothing is drawn over the rack in front', () => {
     const { container: c } = show([zone('BACK', 5, 5), zone('FRONT', 5.2, 5.8, { rack_levels: 6 })], { workStateByLocation: { BACK: 'attention' } });
@@ -172,15 +173,17 @@ describe('VS04, VS06: work colours the shelf itself, and nothing floats above th
     expect(attrs(c, 'data-search-match').sort()).toEqual(['A', 'D']);
     expect(c.querySelector('[data-search-highlight]')).toBeNull();
     for (const mark of Array.from(c.querySelectorAll('[data-search-match]'))) expect(mark.innerHTML).not.toContain('warning');
-    expect(Number(outline(c, 'C').parentElement!.getAttribute('opacity'))).toBeLessThan(1);
+    // P6-A C1 supersedes the faded problem: a search fades the shelf and other work, never the red mark.
+    expect(Number(outline(c, 'B').parentElement!.getAttribute('opacity'))).toBeLessThan(1);
+    expect(outline(c, 'C').parentElement!.getAttribute('opacity')).toBe('1');
     expect(Number(box(c, 'C').getAttribute('opacity'))).toBeLessThan(1);
     expect(box(c, 'A').getAttribute('opacity')).toBe('1');
   });
-  it('VC10: a selection is the ink edge of one shelf and its name tag, without a box around it, and leaves the work in place', () => {
+  // P6-A supersedes the ink edge of VC10: contrast shows the selection. The tag, the missing box and the work are unchanged.
+  it('VC10, P6-A: a selection is its name tag and the rest stepping back, without any outline, and leaves the work in place', () => {
     const { container: c } = show(zones, { workStateByLocation: work, selectedLocationCode: 'A', onSelect: jest.fn() });
-    expect(c.querySelector('[data-selection="A"]')).toHaveAttribute('stroke', 'var(--ink)');
-    expect(points(c.querySelector('[data-selection="A"]')!)).toHaveLength(4);
-    expect(c.querySelectorAll('polygon[stroke-dasharray], [data-selection] ~ polygon')).toHaveLength(0);
+    expect(c.querySelectorAll('[data-selection], polygon[stroke-dasharray]')).toHaveLength(0);
+    expect([box(c, 'A').getAttribute('opacity'), box(c, 'D').getAttribute('opacity')]).toEqual(['1', '0.4']);
     expect(c.querySelector('[data-map-labels]')).toHaveTextContent('A');
     expect(outline(c, 'A')).not.toBeNull();
   });
@@ -201,11 +204,11 @@ describe('VS05: a legend of work only', () => {
     expect(screen.queryByRole('button', { name: 'Legend' })).toBeNull();
   });
   it('VC18: explains stock with the symbols of the map, and only those that are on it', () => {
-    const legend = [{ mark: 'stocked', label: 'Stock recorded' }, { mark: 'empty', label: 'Confirmed empty' }, { mark: 'unknown', label: 'Stock unconfirmed' }, { mark: 'below', label: 'Stock discrepancy' }] as const;
+    const legend = [{ mark: 'stocked', label: 'Stock recorded' }, { mark: 'empty', label: '0 units' }, { mark: 'unknown', label: 'Stock unconfirmed' }, { mark: 'below', label: 'Stock discrepancy' }] as const;
     const items = () => within(screen.getByRole('list', { name: 'Map legend' })).getAllByRole('listitem');
     const zones = [zone('A', 2, 6), zone('B', 5, 6), zone('C', 8, 6), zone('D', 11, 6)];
     show(zones, { legend, stockByLocation: { A: 'stocked', B: 'empty', C: 'below' } });
-    expect(items().map(i => i.textContent)).toEqual(['Stock recorded', 'Confirmed empty', 'Stock unconfirmed', 'Stock discrepancy']);
+    expect(items().map(i => i.textContent)).toEqual(['Stock recorded', '0 units', 'Stock unconfirmed', 'Stock discrepancy']);
     expect(items().map(i => [i.querySelector('[data-stock-bin]') !== null, i.querySelector('[data-unconfirmed]') !== null])).toEqual([[true, false], [false, false], [false, true], [false, true]]);
     fireEvent.click(screen.getByRole('button', { name: 'Legend' }));
     expect(screen.queryByRole('list', { name: 'Map legend' })).toBeNull();

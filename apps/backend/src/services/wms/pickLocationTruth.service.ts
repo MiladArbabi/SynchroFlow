@@ -1,5 +1,5 @@
 import type { Knex } from 'knex';
-import { resolveLocationIdentity } from './locationIdentity.service.js';
+import { resolveScannedLocation } from './locationIdentity.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
 import { fireStowTaskAlert } from './wmsAlerts.service.js';
 
@@ -843,11 +843,7 @@ export async function verifyPickLocationScan(
   await assertPickScanDestination(trx, shopId, target);
 
   const raw = scannedValue.trim();
-  const resolved =
-    (await resolveLocationIdentity(trx as Knex.Transaction, shopId, raw)) ??
-    (/^LOC-/i.test(raw)
-      ? await resolveLocationIdentity(trx as Knex.Transaction, shopId, raw.slice(4))
-      : null);
+  const resolved = await resolveScannedLocation(trx as Knex.Transaction, shopId, raw);
 
   if (!resolved || resolved.location_code !== target) {
     throw new PickLocationMismatchError(raw, target);

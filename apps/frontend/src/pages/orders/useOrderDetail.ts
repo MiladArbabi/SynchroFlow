@@ -138,6 +138,8 @@ export interface StockDelivery {
 /** Fields a role or plan may not see are absent. */
 export interface StockSupply {
   available: number;
+  /** The opening count has not reached this item: available and short are not known yet. */
+  uncounted?: true;
   belowZero: Array<{ locationCode: string; quantity: number }>;
   needed: number;
   short: number;
@@ -155,7 +157,9 @@ export type StockRecordStep =
   | { type: 'open_count' | 'review_count'; countTaskId: string; warning: boolean }
   | { type: 'count'; warning: boolean }
   /** INV-02: no recorded stock; the merchant says where the item was found. */
-  | { type: 'count_in_bin'; warning: boolean };
+  | { type: 'count_in_bin'; warning: boolean }
+  /** Stock is unknown until the opening count reaches the item. */
+  | { type: 'opening_count'; warning: boolean };
 
 export type StockMainStep =
   | { type: 'receive' | 'open_draft' | 'on_the_way'; poId: string | null }
@@ -167,7 +171,7 @@ export type StockMainStep =
 
 export interface StockNextStep {
   main: StockMainStep | null;
-  order: { quantity: number } | null;
+  order: { quantity: number | null } | null;
   stillShort: number | null;
   waiting: 'older_orders_first' | 'waiting_for_stock' | 'stock_covers_orders' | 'ready_to_release' | null;
 }

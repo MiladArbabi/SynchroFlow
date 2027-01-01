@@ -56,7 +56,7 @@ const FontFamily: React.FC = () => {
         cursor: 'pointer', // Indicate clickable
         bgcolor: fontFamily === itemValue
             ? (theme.palette.mode === 'dark' ? theme.palette.primary[800] || '#1565c0' : theme.palette.primary.light)
-            : (theme.palette.mode === 'dark' ? theme.palette.dark?.[800] || '#1a223f' : theme.palette.grey[50]), // Background based on selection and mode
+            : (theme.palette.mode === 'dark' ? '#1a223f' : theme.palette.grey[50]), // Background based on selection and mode
         '&:hover': { // Add hover effect
              bgcolor: fontFamily === itemValue
                 ? (theme.palette.mode === 'dark' ? theme.palette.primary[700] : theme.palette.primary[200]) // Darken selected slightly

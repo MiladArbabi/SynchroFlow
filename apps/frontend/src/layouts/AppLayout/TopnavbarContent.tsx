@@ -39,7 +39,8 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
   const navigate = useNavigate();
   // Read-only here: the logo follows the scheme. The theme control itself
   // lives in the sidenav footer (GH-1158).
-  const { mode } = useColorScheme();
+  const { mode, systemMode } = useColorScheme();
+  const resolvedMode = mode === 'system' ? systemMode : mode;
   const { user } = useAuth();
   const { phase } = useShopLifecycle();
   const isFt2     = phase === 'FT2_READY';
@@ -116,7 +117,7 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
         )}
         <Box
           component="img"
-          src={mode === 'dark' ? '/logo-dark.png' : '/logo.png'}
+          src={resolvedMode === 'dark' ? '/logo-dark.png' : '/logo.png'}
           alt="LaSyncro"
           sx={{
             height: 22, width: 'auto', display: 'block', mr: 2, ml: 1, flexShrink: 0,
@@ -170,6 +171,7 @@ const TopnavbarContent: React.FC<TopnavbarContentProps> = ({ onToggleSidenav, mo
                 are not admitted to Floor Planning). The backend re-checks. */}
             <OpsConsoleButton
               alerts={allInbox}
+              alertsCapped={alertsData?.meta?.capped === true}
               searchLocationsAllowed={isResolved && decide('warehouse.floor_planning')?.allowed === true &&
                 (user?.role === 'owner' || user?.role === 'admin')}
             />

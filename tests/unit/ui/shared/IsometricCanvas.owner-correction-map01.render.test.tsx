@@ -117,7 +117,7 @@ describe('C6 and C7: hover is a glance, selection is the full record', () => {
     const { container: c, getByRole } = render(<IsometricCanvas zones={[floor, zone('BIN-1', 3, 3)]} enableHoverFocus
       locationPulseByCode={{ 'BIN-1': { ...card, table: { ...card.table, rows: [{ label: 'Total', values: [null, null, null], summary: true }] } } }} />);
     fireEvent.click(box(c, 'BIN-1'));
-    expect(getByRole('group', { name: 'Total' })).toHaveTextContent(/Unknown.*Unknown.*Unknown/);
+    expect(getByRole('group', { name: 'Total' })).toHaveTextContent(/No stock record.*No stock record.*No stock record/);
   });
 });
 

@@ -331,7 +331,8 @@ describe('PUR-C4 — /suppliers-portal direct-URL capability resolution', () => 
   it('both purchasing routes use the gated view and legacy Sourcing redirects to Stock', () => {
     const block = routesBlock();
     expect(block).toContain('path="/" element={<>{purchasing(\'pos\')}');
-    expect(block).toContain('path="/suppliers" element={purchasing(\'suppliers\')}');
+    // Release D D3 — the suppliers view also receives read-only supplier performance.
+    expect(block).toContain('path="/suppliers" element={<WithSupplierPerformance render={(performance) => purchasing(\'suppliers\', performance)} />}');
     expect(block).not.toContain('path="/sourcing"');
     expect(read(LIFECYCLE_ROUTE_HOST)).toContain('<Route path="/suppliers-portal/sourcing" element={<LegacyStockRedirect screen="sourcing" />}');
   });
@@ -340,8 +341,10 @@ describe('PUR-C4 — /suppliers-portal direct-URL capability resolution', () => 
     const view = SUPPLIERS_PORTAL_PAGE_SRC.split('const purchasing =')[1].split('return (')[0];
     expect(view).toContain('return canManageReceiveAssignment ?');
     expect(view).toContain('<CommercialGate capabilityId="purchasing.sourcing" fallback={basic}>');
-    expect(view).toContain('<SuppliersPortalModuleFT2 view={view} {...sharedProps} {...planning} />');
-    expect(view).toContain('const basic = <SuppliersPortalModuleFT2 view={view} {...sharedProps} />');
+    expect(view).toContain('<SuppliersPortalModuleFT2 view={view} {...sharedProps} {...performance} {...planning} />');
+    // Performance is on every plan (D3); planning stays out of the basic view.
+    expect(view).toContain('const basic = <SuppliersPortalModuleFT2 view={view} {...sharedProps} {...performance} />');
+    expect(view.split('...planning').length).toBe(2);
   });
 
   it('Stock checks sourcing independently of forecast and inventory.core', () => {

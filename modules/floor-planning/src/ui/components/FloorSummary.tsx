@@ -5,11 +5,13 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { INSPECTOR_WIDTH, PANEL_GAP, PANEL_SX } from './workspaceLayout.js';
 
 /** MAP-02 04.1: shown while nothing is selected. One line; the full list opens on demand. */
-export function FloorSummary({ size, unplaced, overlaps, outsideCodes, onSelectOverlap }: {
+export function FloorSummary({ size, unplaced, overlaps, outsideCodes, blockedAccess = [], onSelectOverlap }: {
   size: string | null;
   unplaced: number;
   overlaps: ReadonlyArray<[string, string]>;
   outsideCodes: readonly string[];
+  /** Racks whose access space is not free (P5-6). */
+  blockedAccess?: readonly string[];
   onSelectOverlap: (codes: [string, string]) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -17,6 +19,8 @@ export function FloorSummary({ size, unplaced, overlaps, outsideCodes, onSelectO
   if (unplaced > 0) issues.push(`${unplaced} zone${unplaced !== 1 ? 's' : ''} not placed on the floor`);
   if (outsideCodes.length > 0) issues.push(outsideCodes.length === 1
     ? `${outsideCodes[0]} is outside the floor` : `${outsideCodes.length} locations are outside the floor`);
+  if (blockedAccess.length > 0) issues.push(blockedAccess.length === 1
+    ? `Access space of ${blockedAccess[0]} is not free` : `Access space of ${blockedAccess.length} racks is not free`);
   const total = issues.length + overlaps.length;
   const pairSx = { font: 'inherit', fontSize: 11, color: 'var(--ink-2)', bgcolor: 'transparent', cursor: 'pointer', textAlign: 'left', overflowWrap: 'anywhere',
     '&:hover': { color: 'var(--accent-text)' }, '&:focus-visible': { outline: '2px solid var(--accent)', outlineOffset: '1px' } } as const;

@@ -71,15 +71,16 @@ export function componentsExcludedByResize<T extends BoundaryZone>(
   });
 }
 
-export type GeometryInputField = 'position_x' | 'position_y' | 'width' | 'depth' | 'rack_levels';
+export type GeometryInputField = 'position_x' | 'position_y' | 'width' | 'depth' | 'rack_levels' | 'access_front_m' | 'access_rear_m';
+const SIZE_FIELDS: ReadonlySet<GeometryInputField> = new Set(['width', 'depth', 'access_front_m', 'access_rear_m']);
 
 /** Blank means no edit; null is sent only by an explicit Clear action. */
 export function parseGeometryInput(raw: string, field: GeometryInputField): { value?: number; error?: string } {
   const text = raw.trim();
   if (!text) return {};
   const levels = field === 'rack_levels';
-  const max = levels ? 20 : field === 'width' || field === 'depth' ? 999.999 : 99999.999;
-  const min = levels ? 1 : field === 'width' || field === 'depth' ? 0.001 : 0;
+  const max = levels ? 20 : SIZE_FIELDS.has(field) ? 999.999 : 99999.999;
+  const min = levels ? 1 : SIZE_FIELDS.has(field) ? 0.001 : 0;
   const syntax = levels ? /^\d+$/ : /^(?:\d+(?:\.\d{0,3})?|\.\d{1,3})$/;
   const value = Number(text);
   if (!syntax.test(text) || !Number.isFinite(value) || value < min || value > max) {
@@ -91,9 +92,12 @@ export function parseGeometryInput(raw: string, field: GeometryInputField): { va
 const LOCATION_REFUSALS: Record<string, string> = {
   LOCATION_PARENT_INVALID: 'The parent of this location is inactive or no longer exists. Activate the parent first, then try again.',
   LOCATION_PARENT_IN_USE: 'This location still has active locations inside it. Deactivate or move those first.',
+  LOCATION_HAS_CHILDREN: 'This location still has other locations inside it. Move or delete those first.',
   LOCATION_HIERARCHY_CYCLE: 'A location cannot be inside itself. Choose another parent.',
   LOCATION_IDENTITY_COLLISION: 'This name or barcode is already used by another location. Choose a different one.',
+  LOCATION_ADDRESS_COLLISION: 'Another location already has this address, name or barcode. Choose a different name or parent.',
   LOCATION_ROOT_REQUIRED: 'This location is not connected to your warehouse floor. Refresh the page and try again.',
+  LOCATION_LAYOUT_GROUP_INVALID: 'These locations cannot be grouped with this aisle. Refresh the page and try again.',
   LOCATION_LIFECYCLE_BLOCKED: 'This location, or the one it belongs to, is still in use. Finish the stock or open work there first.',
 };
 const LIFECYCLE_REFUSALS: Record<string, string> = {
@@ -101,13 +105,19 @@ const LIFECYCLE_REFUSALS: Record<string, string> = {
   location_history: 'Work is already recorded under this name, so it cannot be used again or removed. Choose a different name, or deactivate the location instead.',
 };
 
+/** The locations a refusal names, as a sentence of its own. */
+function affected(data: { location_codes?: unknown } | undefined): string {
+  const codes = Array.isArray(data?.location_codes) ? data.location_codes.filter((code): code is string => typeof code === 'string') : [];
+  return codes.length ? ` Affected locations: ${codes.join(', ')}.` : '';
+}
+
 /** A server refusal (409) in the merchant's words. Null when it is not a refusal we know. */
 export function refusalMessage(failure: unknown): string | null {
-  const response = (failure as { response?: { status?: number; data?: { error?: unknown } } })?.response;
+  const response = (failure as { response?: { status?: number; data?: { error?: unknown; location_codes?: unknown } } })?.response;
   if (response?.status !== 409 || typeof response.data?.error !== 'string') return null;
   const [code, dependency] = response.data.error.split(':').map(part => part.trim());
   const known = (code === 'LOCATION_LIFECYCLE_BLOCKED' && LIFECYCLE_REFUSALS[dependency]) || LOCATION_REFUSALS[code];
-  if (known) return known;
+  if (known) return known + affected(response.data);
   // Already a sentence, for example "Location already exists"; a bare code is not.
   return /[A-Za-z]_[A-Za-z]/.test(response.data.error) ? null : response.data.error;
 }
@@ -118,6 +128,5 @@ export function geometryErrorMessage(failure: unknown, fallback = 'Could not sav
   if (response?.status !== 400 && response?.status !== 422) return refusalMessage(failure) ?? fallback;
   const data = response.data;
   const message = typeof data?.message === 'string' ? data.message : typeof data?.error === 'string' ? data.error : fallback;
-  const codes = Array.isArray(data?.location_codes) ? data.location_codes.filter((code): code is string => typeof code === 'string') : [];
-  return codes.length ? `${message} Affected locations: ${codes.join(', ')}.` : message;
+  return message + affected(data);
 }

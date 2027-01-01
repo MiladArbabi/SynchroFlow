@@ -41,6 +41,11 @@ jest.mock('@lasyncro/shared/ui', () => {
   );
   return {
     __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListPagination'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSearchField'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/ListSort'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
     OperationalContextShell,
     FilterChipGroup,
     EntityDetailModal: ({ children, entityId, onClose }: any) =>
@@ -298,7 +303,6 @@ const METRICS = {
   missingTracking: /^missing tracking$/i,
   coverage: /^tracking coverage$/i,
   avgTime: /^avg time to ship$/i,
-  carrierSetup: /^carrier setup$/i,
 };
 
 async function expectRailSummary(expected: Summary) {
@@ -387,7 +391,6 @@ describe('OUTBOUND SLICE D — Shipping State renders the outbound summary', () 
     const avg = metricValue(rail, METRICS.avgTime);
     expect(avg).toMatch(/\d/);
     expect(avg).not.toMatch(UNKNOWN);
-    expect(metricValue(rail, METRICS.carrierSetup)).not.toBeNull();
     // Multi-currency truth is unresolved: no single value-shipped aggregate.
     expect(within(rail).queryByText(/value shipped/i)).toBeNull();
   });
@@ -476,7 +479,7 @@ describe('OUTBOUND SLICE D — carrier setup truth', () => {
     const rail = await findRail();
     await waitFor(() => expect(requestedPaths()).toContain(CARRIERS));
 
-    expect(metricValue(rail, METRICS.carrierSetup) ?? '').not.toMatch(/not configured/i);
+    expect(within(rail).queryByText('Connect a carrier')).toBeNull();
     expect(setupCtas(rail)).toHaveLength(0);
   });
 
@@ -485,7 +488,7 @@ describe('OUTBOUND SLICE D — carrier setup truth', () => {
     renderPage();
     const rail = await findRail();
 
-    await waitFor(() => expect(metricValue(rail, METRICS.carrierSetup)).toMatch(UNKNOWN));
+    expect(await within(rail).findByText('Carrier setup unavailable')).toBeInTheDocument();
     expect(setupCtas(rail)).toHaveLength(0);
   });
 
@@ -494,17 +497,17 @@ describe('OUTBOUND SLICE D — carrier setup truth', () => {
     renderPage();
     const rail = await findRail();
 
-    await waitFor(() => expect(metricValue(rail, METRICS.carrierSetup)).toMatch(/not configured/i));
+    expect(await within(rail).findByRole('button', { name: /optional setup: connect a carrier/i })).toBeInTheDocument();
   });
 
-  it('D at least one active setting: Ready, no setup CTA', async () => {
+  it('D at least one active setting: the finished step is not shown', async () => {
     scenario.carriers = () => Promise.resolve({
       carriers: [{ carrier_code: 'shippo', is_active: false }, { carrier_code: 'sendcloud', is_active: true }],
     });
     renderPage();
     const rail = await findRail();
 
-    await waitFor(() => expect(metricValue(rail, METRICS.carrierSetup)).toMatch(/ready/i));
+    await waitFor(() => expect(within(rail).queryByText(/carrier/i)).toBeNull());
     expect(setupCtas(rail)).toHaveLength(0);
   });
 });

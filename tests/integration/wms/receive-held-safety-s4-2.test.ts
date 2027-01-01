@@ -358,6 +358,9 @@ describe('S4-2 — R10: ordinary Stow never places a held unit', () => {
       { status: 'held', labelled: true },
       { status: 'received', labelled: true },
     ]);
+    // Release D: a return uses units of a receipt only once it is closed and nothing waits for putaway.
+    await withTenant(f.shopId, (trx) => trx('receive_jobs')
+      .where({ shop_id: f.shopId, receive_job_id: f.receiveJobId }).update({ status: 'closed' }));
     const taskId = await stowTask(f, 'return_restock', 2);
 
     await confirm(f, taskId, 2, f.unitIds[0]);
@@ -375,6 +378,9 @@ describe('S4-2 — R10: ordinary Stow never places a held unit', () => {
       { status: 'held', labelled: true, receivedAt: new Date('2026-01-01T00:00:00Z') },
       { status: 'received', labelled: true, receivedAt: new Date('2026-02-01T00:00:00Z') },
     ]);
+    // Release D: a return uses units of a receipt only once it is closed and nothing waits for putaway.
+    await withTenant(f.shopId, (trx) => trx('receive_jobs')
+      .where({ shop_id: f.shopId, receive_job_id: f.receiveJobId }).update({ status: 'closed' }));
     const taskId = await stowTask(f, 'return_restock', 1);
 
     await confirm(f, taskId, 1);

@@ -2,6 +2,7 @@
 import { Knex } from 'knex';
 import { firePickExceptionAlert } from './wmsAlerts.service.js';
 import { dispatchNotification } from '../notifications/notificationDispatch.service.js';
+import { WMS_PUSH_DESTINATION } from '../notifications/notificationDestinations.js';
 
 /**
  * PACK DECISION SERVICE
@@ -145,7 +146,8 @@ export async function raisePackDecisionRequest(
     payload: {
       title: `Pack decision needed — ${exceptionType.replace(/_/g, ' ')}`,
       body:  `Batch ${batchShort}: ${questionLabel} Packer is waiting.`,
-      data:  { route: '/wms', batchId: pickBatchId },
+      url:   WMS_PUSH_DESTINATION.problemCenter,
+      data:  { batchId: pickBatchId },
     },
     broadcastToRole: 'owner',
   }).catch((err) => console.error('[PACK_DECISION_PUSH_FAILED]', err.message));

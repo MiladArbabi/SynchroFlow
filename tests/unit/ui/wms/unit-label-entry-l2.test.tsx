@@ -213,7 +213,7 @@ it('shows compact searchable history with lifecycle, operator and date filters',
   fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-12-10' } });
   await waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/v1/wms/unit-label-issuances/history',
     expect.objectContaining({ params: expect.objectContaining({ from: '2026-12-01', to: '2026-12-10' }) })));
-  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
   await waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/v1/wms/unit-label-issuances/history',
     expect.objectContaining({ params: expect.objectContaining({ page: 2 }) })));
 });

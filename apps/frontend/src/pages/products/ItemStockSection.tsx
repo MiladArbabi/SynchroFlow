@@ -1,7 +1,7 @@
 // INV-02: the stock part of the item panel. Figures, wording and actions are
 // the ones the order uses (StockShortage); this file only lays them out.
 import { Box, Button, CircularProgress, Typography } from '@mui/material';
-import { StockActions, belowZeroLines, stockLines, touchSx, type StockFacts } from '../orders/StockShortage';
+import { NOT_COUNTED, StockActions, belowZeroLines, stockLines, touchSx, type StockFacts } from '../orders/StockShortage';
 import type { useItemStock } from './useItemStock';
 import { ItemSuppliersSection, purchaseStep } from './ItemSuppliersSection';
 
@@ -9,7 +9,7 @@ const card = { p: 1.75, mb: 1.5, border: '0.5px solid var(--rule)', borderRadius
 const heading = { fontSize: 13, fontWeight: 500, mb: 0.75 } as const;
 const quiet = { fontSize: 12, color: 'var(--ink-3)' } as const;
 
-function Figure({ label, value }: { label: string; value: number }) {
+function Figure({ label, value }: { label: string; value: number | string }) {
   return (
     <Box>
       <Typography component="dt" sx={quiet}>{label}</Typography>
@@ -65,13 +65,13 @@ export function ItemStockSection({ query, onClose, orderId, treatmentKey }: {
   return (<>
     <Box role="region" aria-label="Stock" sx={card}>
       <Typography sx={heading}>
-        {supply.short > 0 ? `${supply.available > 0 ? 'Not enough stock' : 'Out of stock'}: ${supply.short} short` : 'Stock'}
+        {supply.short > 0 && !supply.uncounted ? `${supply.available > 0 ? 'Not enough stock' : 'Out of stock'}: ${supply.short} short` : 'Stock'}
       </Typography>
       {query.isRefetchError && (
         <Typography role="alert" sx={{ fontSize: 12, mb: 0.75 }}>Stock could not be updated. These figures may be old.</Typography>
       )}
       <Box component="dl" sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', m: 0, mb: 0.75 }}>
-        <Figure label="Available" value={supply.available} />
+        <Figure label="Available" value={supply.uncounted ? NOT_COUNTED : supply.available} />
         <Figure label="Needed" value={supply.needed} />
         <Figure label="Arrived" value={supply.arrived} />
         <Figure label="On the way" value={supply.onTheWay} />
@@ -88,6 +88,7 @@ export function ItemStockSection({ query, onClose, orderId, treatmentKey }: {
         <Box role="group" aria-label="Stock record" sx={{ mt: 1.25, pt: 1.25, borderTop: '0.5px solid var(--rule)' }}>
           <Typography sx={heading}>Stock record</Typography>
           {belowZero.map((line) => <Typography key={line} sx={quiet}>{line}</Typography>)}
+          {stockRecord?.type === 'opening_count' && <Typography sx={quiet}>The opening count has not reached this item yet.</Typography>}
           {stockRecord?.type === 'count_in_bin' && <Typography sx={quiet}>No stock is recorded for this item. If you found some, count the bin it is in.</Typography>}
           <StockActions item={item} part="record" countBins={item.countBins} onClose={onClose} onRefused={() => void query.refetch()} />
         </Box>

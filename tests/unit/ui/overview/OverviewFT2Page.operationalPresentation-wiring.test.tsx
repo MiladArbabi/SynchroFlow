@@ -66,6 +66,8 @@ jest.mock('analytics/useUiEvents', () => ({
 
 jest.mock('runtime/commercialContext', () => ({
   __esModule: true,
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
   useCommercialAccess: () => ({
     context: { tier: 'scale', modules: new Set<string>(), flags: new Set<string>() },
     isResolved: true,
@@ -284,20 +286,15 @@ describe('OverviewFT2Page wires Slice D presentation into IsometricCanvas', () =
     expect((props.locationPulseByCode as Record<string, { rows: unknown[] }>)['A-1'].rows).toContainEqual({ label: 'Problem', value: '1 open issue', besideTable: true, tone: 'critical' });
   });
 
-  it('passes operationalPresentationByStation with a badge per rendered synthetic station', () => {
+  it('says each stage in a footer chip and draws none of them on the map', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
-    const byStation = props.operationalPresentationByStation as Record<
-      string,
-      { state: string; primaryBadge: { label: string; count?: number } | null }
-    >;
-    expect(byStation).toBeDefined();
-    // pool: eligible_order_count 3 -> active, "3 ready".
-    expect(byStation.pool).toMatchObject({ state: 'active', primaryBadge: { label: '3 ready', count: 3 } });
-    // shipped: shippedToday 5 -> healthy, "5 shipped".
-    expect(byStation.shipped).toMatchObject({ state: 'healthy', primaryBadge: { label: '5 shipped', count: 5 } });
+    expect(props.stations).toBeUndefined();
+    expect(props.operationalPresentationByStation).toBeUndefined();
+    expect(props.reservedStations).toEqual([]);
+    for (const name of ['2 blocked orders', 'Order Pool · 3 ready', 'Shipped today · 5 orders']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
   });
 
-  it('the presentation state for each object matches the same-object operationalStateByLocation/ByStation value (single source, no drift)', () => {
+  it('the presentation state for each object matches the same-object operationalStateByLocation value (single source, no drift)', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
     const stateByLocation = props.operationalStateByLocation as Record<string, string>;
     const presentationByLocation = props.operationalPresentationByLocation as Record<
@@ -307,61 +304,24 @@ describe('OverviewFT2Page wires Slice D presentation into IsometricCanvas', () =
     for (const code of Object.keys(presentationByLocation)) {
       expect(presentationByLocation[code].state).toBe(stateByLocation[code]);
     }
-
-    const stateByStation = props.operationalStateByStation as Record<string, string>;
-    const presentationByStation = props.operationalPresentationByStation as Record<
-      string,
-      { state: string }
-    >;
-    for (const id of Object.keys(presentationByStation)) {
-      expect(presentationByStation[id].state).toBe(stateByStation[id]);
-    }
   });
 
-  it('never produces more than one badge object per rendered location or station', () => {
+  it('never produces more than one badge object per rendered location', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
     const byLocation = props.operationalPresentationByLocation as Record<
-      string,
-      { primaryBadge: unknown }
-    >;
-    const byStation = props.operationalPresentationByStation as Record<
       string,
       { primaryBadge: unknown }
     >;
     for (const v of Object.values(byLocation)) {
       expect(Array.isArray(v.primaryBadge)).toBe(false);
     }
-    for (const v of Object.values(byStation)) {
-      expect(Array.isArray(v.primaryBadge)).toBe(false);
-    }
   });
 });
 
-describe('OVERVIEW-LIVE-MAP-01 Slice D.1: occupancy suppression + station identity wiring', () => {
+describe('OVERVIEW-LIVE-MAP-01 Slice D.1: occupancy suppression', () => {
   it('passes occupancyPresentation="neutral" to IsometricCanvas', () => {
     const props = renderMapContentAndGetIsometricCanvasProps();
     expect(props.occupancyPresentation).toBe('neutral');
-  });
-
-  it('wires showIdentityLabel per the approved mapping: pool keeps identity, blocked/shipped suppress it', () => {
-    const props = renderMapContentAndGetIsometricCanvasProps();
-    const byStation = props.operationalPresentationByStation as Record<
-      string,
-      { showIdentityLabel?: boolean }
-    >;
-    expect(byStation.pool.showIdentityLabel).toBe(true);
-    expect(byStation.shipped.showIdentityLabel).toBe(false);
-    // Two blocked orders in this fixture -> non-neutral -> identity suppressed.
-    expect(byStation.blocked.showIdentityLabel).toBe(false);
-  });
-
-  it('blocked badge wording uses the explicit noun, plural for count 2', () => {
-    const props = renderMapContentAndGetIsometricCanvasProps();
-    const byStation = props.operationalPresentationByStation as Record<
-      string,
-      { primaryBadge: { label: string } | null }
-    >;
-    expect(byStation.blocked.primaryBadge).toEqual({ label: '2 blocked orders', count: 2 });
   });
 });
 
@@ -370,7 +330,7 @@ describe('S4 map trust', () => {
   it('uses signed canonical stock, preserves explicit zero and never infers zero from an absent record', () => {
     mockS4Stock.mockReturnValue({ data: { occupancy: {} }, isError: false });
     let props = renderMapContentAndGetIsometricCanvasProps() as any;
-    expect(props.locationPulseByCode['A-1'].rows).toContainEqual({ label: 'Stock', value: 'Unknown' });
+    expect(props.locationPulseByCode['A-1'].rows).toContainEqual({ label: 'Stock', value: 'Unavailable' });
     mockS4Stock.mockReturnValue({ data: { occupancy: {}, inventoryInspection: {
       'A-1': { on_hand_quantity: -2, available_quantity: -3, reserved_quantity: 1, variants: [] },
     } }, isError: false });
@@ -404,10 +364,10 @@ describe('S4 map trust', () => {
   it('retains the evidenced Problem Center inspection action', () => {
     const props = renderMapContentAndGetIsometricCanvasProps() as any;
     act(() => props.onSelect('A-1'));
-    render(<>{mockOverviewModuleFT2.mock.calls.at(-1)![0].mapContent as React.ReactNode}</>);
-    const selected = mockIsometricCanvas.mock.calls.at(-1)![0] as any;
-    expect(selected.pinnedAction.label).toBe('Open Problem Center →');
-    selected.pinnedAction.onClick();
+    // UNIFIED-MAP-01: the inspector beside the map carries the action, the canvas card does not.
+    const panel = (mockOverviewModuleFT2.mock.calls.at(-1)![0].contextPanel as React.ReactElement<any>).props.children.props;
+    expect(panel.work.action.label).toBe('Open Problem Center →');
+    panel.onOpenWork(panel.work.action.to);
     expect(mockNavigate).toHaveBeenCalledWith('/warehouse/problem-center');
   });
 });
@@ -430,13 +390,13 @@ it('W2.5 does not reacquire retired picker idle alerts', () => {
 });
 
 
-it('W3.3/W3.9 picking progress uses confirmed lines over total lines', () => {
+it('W3.3/W3.9 picking progress compares confirmed units with the units of the batch (P6-B)', () => {
   const current = mockS4Activity();
   mockS4Activity.mockReturnValue({ ...current, data: { ...current.data, activeBatches: [
-    { batch_id: 'batch-1', status: 'picking', picked_lines: 4, total_lines: 5, total_units: 20, units_packed: 0 },
+    { batch_id: 'batch-1', status: 'picking', picked_lines: 4, units_picked: 4, total_lines: 5, total_units: 20, units_packed: 0 },
   ] } });
   renderMapContentAndGetIsometricCanvasProps();
-  expect(screen.getByText('— 80% lines picked')).toBeVisible();
+  expect(screen.getByText('— 4 of 20 units picked')).toBeVisible();
   // VC06: the summary names only work that is there, and nothing the footer already says.
   const summary = screen.getByRole('group', { name: 'Map summary' });
   expect(summary).not.toHaveTextContent(/\b0 |picking|shipped/);

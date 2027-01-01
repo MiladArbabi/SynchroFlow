@@ -19,13 +19,14 @@ import {
 import {
   FLOW_STAGES, formatCount, formatStatusAge, partialPeriodLabel,
   problemTypeLabel, sortTeamAlphabetically, teamOverflowLabel, costsStripCopy,
-  carrierCutoffCopy, activeBatchAssignmentCopy,
+  dailyCutoffCopy, activeBatchAssignmentCopy,
 } from '../wms/analyticsV1Model';
 import { useEntitlements } from '../../contexts/EntitlementsContext';
 import useConfig from '../../hooks/useConfig';
 import { useQueryClient } from '@tanstack/react-query';
 import { axiosInstance } from '../../api/axiosConfig';
 import { useToast } from '../../contexts/ToastContext';
+import { CARD_RADIUS, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 const text = { fontSize: 12, lineHeight: 1.4, color: 'var(--ink-3)' };
 const value = { fontSize: 22, lineHeight: 1.15, fontWeight: 700, color: 'var(--ink)', fontVariantNumeric: 'tabular-nums' };
@@ -63,7 +64,7 @@ function RequestState({ state, compact = false }: { state: AnalyticsAvailability
 function Region({ area, question, children, stamp }: { area: string; question: string; children: ReactNode; stamp?: ReactNode }) {
   return (
     <Box component="section" role="region" aria-label={area} data-analytics-region={area.toLowerCase()}
-      sx={{ bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '12px', p: 1.5, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      sx={{ bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: CARD_RADIUS, p: 1.5, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
       <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
         <Typography sx={{ ...text, fontWeight: 600 }}>{area}</Typography>
         {stamp}
@@ -170,7 +171,7 @@ function PaceChart({ points, bucket, timezone, locale, select, stacked }: { poin
 function Pace({ historical, summary, flowUpdatedAt, days, locale, select, stacked }: { historical: V1HistoricalBlocks['pace']; summary: V1LiveBlocks['summary']; flowUpdatedAt: number | null; days: number; locale: string; select: Select; stacked: boolean }) {
   const data = historical.status === 'ready' ? historical.data : null;
   const current = data?.pace.points.find((p) => p.is_current);
-  const cutoff = summary.status === 'ready' ? carrierCutoffCopy(summary.data.cpt_local, summary.data.hours_to_cpt) : null;
+  const cutoff = summary.status === 'ready' ? dailyCutoffCopy(summary.data) : null;
   return <Region area="Pace" question="Are we keeping up?">
     {data ? <>
       <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 1 }}>
@@ -180,10 +181,11 @@ function Pace({ historical, summary, flowUpdatedAt, days, locale, select, stacke
       <PaceChart points={data.pace.points} bucket={data.window.bucket} timezone={data.window.timezone} locale={locale} select={select} stacked={stacked} />
     </> : <RequestState state={historical} />}
     <Box sx={{ mt: 'auto', pt: 0.5, borderTop: '1px solid var(--rule)' }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}>
-        <Typography sx={text}>Orders fulfilled today (all sales channels)</Typography>
-        {summary.status === 'ready' ? <Typography sx={{ ...value, fontSize: 18 }}>{formatCount(summary.data.shipped_today)}</Typography> : <RequestState state={summary} compact />}
-      </Box>
+      {/* Two facts that do not add up to one another: any channel, and what left from the LaSyncro floor. */}
+      {summary.status === 'ready' ? <Box role="group" aria-label="Today" sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 1 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column-reverse', justifyContent: 'flex-end' }}><Typography sx={text}>Orders fulfilled today (all sales channels)</Typography><Typography sx={{ ...value, fontSize: 18 }}>{formatCount(summary.data.shipped_today)}</Typography></Box>
+        <Box sx={{ display: 'flex', flexDirection: 'column-reverse', justifyContent: 'flex-end' }}><Typography sx={text}>Orders departed today (packed in LaSyncro)</Typography><Typography sx={{ ...value, fontSize: 18 }}>{formatCount(summary.data.departed_today)}</Typography></Box>
+      </Box> : <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 1 }}><Typography sx={text}>Orders fulfilled today (all sales channels)</Typography><RequestState state={summary} compact /></Box>}
       {/* Same live response as Flow: its visible stamp already shows this time.
           Shown here only when Flow has no stamp of its own (independent truth). */}
       {summary.status === 'ready' && (flowUpdatedAt === summary.updatedAt
@@ -388,9 +390,9 @@ export default function WmsAnalyticsPage() {
   const workspaceHeight = twoColumns && size?.height ? size.height : undefined;
   return <CommercialGate capabilityId="warehouse.analytics">
     <Box ref={root} data-analytics-workspace="" data-analytics-columns={twoColumns ? 2 : 1}
-      sx={{ minHeight: workspaceHeight, boxSizing: 'border-box', minWidth: 0, bgcolor: 'var(--bg)', px: { xs: 1.5, lg: 2 }, pt: 1, pb: 1, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'auto minmax(min-content, 1fr) auto', alignContent: 'start', gap: 1 }}>
+      sx={{ minHeight: workspaceHeight, boxSizing: 'border-box', minWidth: 0, bgcolor: 'var(--bg)', px: { xs: 2, md: '40px' }, pt: 1, pb: 1, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'auto minmax(min-content, 1fr) auto', alignContent: 'start', gap: 1 }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Typography component="h1" sx={{ fontSize: 24, fontWeight: 700, lineHeight: 1.2, color: 'var(--ink)', letterSpacing: '-0.02em', m: 0 }}>Warehouse Analytics</Typography>
+        <Typography component="h1" sx={PAGE_TITLE}>Warehouse Analytics</Typography>
         {denial?.kind !== 'role' && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           {historical.costs.status === 'ready' && <UpdatedAt at={historical.costs.updatedAt} locale={locale} />}
           <CastButton />

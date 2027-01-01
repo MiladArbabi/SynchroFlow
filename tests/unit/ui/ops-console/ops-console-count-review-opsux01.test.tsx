@@ -13,6 +13,8 @@ let mockRole = 'owner';
 let mockEntitled = true;
 let mockRealChecklist = false;
 let responses: Record<string, unknown> = {};
+// MAP-05 P5-B: stow and return obligations have their own suite; App.tsx always provides the plan they read.
+jest.mock('components/OpsConsole/useWorkObligationRows', () => ({ useWorkObligationRows: () => ({ rows: [], unavailable: [], pending: false }) }));
 jest.mock('react-router-dom', () => ({
   useNavigate: () => mockNavigate,
   useLocation: () => ({ pathname: '/overview', search: '', hash: '', state: null, key: 'k' }),

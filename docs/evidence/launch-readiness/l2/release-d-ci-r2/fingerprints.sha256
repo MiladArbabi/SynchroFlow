@@ -1,0 +1,8 @@
+c4bfcf88e8ed9cc66a2bfb1111491f85d9dcd8b7dabe92a8b772d4b6c9956de7  tests/contract/pick-location-truth-01.contract.test.ts
+4e691c3c03c2db563d4955aa0aac1d5a6370c2a5ad9aa335182565f546627ed5  tests/unit/backend/wms/problem-center-loss-authority.test.ts
+dbb09ddd82c07f9153b29ff1acb88eeedb1bfe6fe4f4f37194ecde5d1ca14931  tests/unit/ui/commercial-access/commercial-readiness-gh1209.test.tsx
+f907de686bc11b34feb4d44eb22dad9fea35f3574c8a90e148feda5ec584adbf  tests/unit/ui/wms/WmsOperationsPage.countCompletionExit.test.tsx
+d88ae5aa54af3529ab8d0c530538985dc3c9dccd05a039be7fb8db60ece6a3f5  tests/unit/ui/suppliers-portal/SuppliersPortalPage.po-create-gh1262-s1.test.tsx
+3e0359c0d5a1dd6bbf657e6a7a92166d2f250b75be9a58cc63f86b7f786f2936  tests/unit/ui/problem-center/ProblemCenterPage.role-composition-gh1222.test.tsx
+4b2db58d95b6a55608c49847cae9b92f20978da84474d32a3d9278e7dd51c556  tests/integration/wms/wms-display-commercial-access-gh1219.test.ts
+74d2fa05e63e626bae065b8ad57b0540d7c042cdfc02768114bdaae1f4a111f2  tests/integration/onboarding/first-entry-readiness.test.ts

@@ -12,6 +12,8 @@ export * from './contracts/operational-episode.js';
 export * from './contracts/location-address.js';
 export * from './contracts/location-product.js';
 export * from './contracts/rack-levels.js';
+export * from './contracts/floor-space.js';
+export * from './contracts/access-space.js';
 export * from './contracts/data-refresh.js';
 export * from './contracts/order-reference.js';
 

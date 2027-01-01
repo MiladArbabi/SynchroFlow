@@ -1,6 +1,7 @@
 // apps/backend/src/services/returns/returnsIntelligence.service.ts
 
 import db, { withTenant } from '@lasyncro/backend-core/db.js';
+import { returnedUnitsSql } from './returnedUnits.js';
 
 /**
  * RETURNS INTELLIGENCE SERVICE (RT-01)
@@ -25,8 +26,9 @@ export type ReturnsSummary = {
   total_margin_leakage: number;
   avg_return_rate_pct: number;
   total_units_returned: number;
+  total_units_refunded: number;
   total_units_restocked: number;
-  restock_rate_pct: number;
+  restock_rate_pct: number | null;
   // Money-based headline KPI: of refund $ tied to a return_job, how much
   // reached job.status = 'complete'? Scoped to jobs with a known refund
   // (Type A always, Type B once/if a refund is initiated).
@@ -41,11 +43,12 @@ export type ReturnsByVariant = {
   sku: string | null;
   total_refunds: number;
   total_units_returned: number;
+  total_units_refunded: number;
   total_units_restocked: number;
   revenue_leakage: number;
   margin_leakage: number | null;
-  return_rate_pct: number;
-  restock_rate_pct: number;
+  refund_rate_pct: number;
+  restock_rate_pct: number | null;
 };
 
 export type ReturnsIntelligenceResult = {
@@ -101,24 +104,27 @@ export async function computeReturnsIntelligence(
      */
     // Join through refund_execution_line_items to scope to refunded lines only.
     // Direct join on lasyncro_order_id fans out to all line items — incorrect.
-    const summaryRow = await trx('refund_executions as re')
-      .join('orders as o', 'o.lasyncro_order_id', 're.lasyncro_order_id')
-      .join('refund_execution_line_items as reli', 'reli.lasyncro_refund_execution_id', 're.lasyncro_refund_execution_id')
+    const summaryRow = await trx('refund_execution_line_items as reli')
       .join('order_revenue_units as oru', 'oru.lasyncro_revenue_unit_id', 'reli.lasyncro_revenue_unit_id')
+      .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
+      // Left: the returns desk also receives units nobody has refunded.
+      .leftJoin('refund_executions as re', 're.lasyncro_refund_execution_id', 'reli.lasyncro_refund_execution_id')
       .where('o.shop_id', shopId)
       .select(
         trx.raw('COUNT(DISTINCT re.lasyncro_refund_execution_id) as total_refunds'),
+        trx.raw('COUNT(DISTINCT re.lasyncro_order_id) as refunded_orders'),
         trx.raw(`
           COALESCE(SUM(
             CASE
-              WHEN oru.estimated_unit_cost IS NOT NULL
+              WHEN reli.lasyncro_refund_execution_id IS NOT NULL AND oru.estimated_unit_cost IS NOT NULL
               THEN oru.line_total - (oru.quantity * oru.estimated_unit_cost)
               ELSE NULL
             END
           ), 0) as total_margin_leakage
         `),
-        // Use refunded_quantity from line items — not the original order quantity
-        trx.raw('COALESCE(SUM(reli.refunded_quantity), 0) as total_units_returned'),
+        // Release D, D2: refunded and returned are separate figures.
+        trx.raw('COALESCE(SUM(reli.refunded_quantity) FILTER (WHERE reli.lasyncro_refund_execution_id IS NOT NULL), 0) as total_units_refunded'),
+        trx.raw(`COALESCE(SUM(${returnedUnitsSql('reli', 'o.shop_id')}), 0) as total_units_returned`),
       )
       .first();
 
@@ -127,10 +133,11 @@ export async function computeReturnsIntelligence(
      * ---------------
      * Count refund_return movements for this shop.
      */
-    const restockRow = await trx('inventory_movements')
-      .where({ shop_id: shopId, movement_type: 'refund_return' })
-      .sum('quantity_delta as total_restocked')
-      .first();
+    // Release D: the same population as "returned". Undelivered parcels put away are not restocked returns.
+    const restocked = () => trx('stow_tasks as st')
+      .join('return_jobs as rj', function () { this.on('rj.return_job_id', 'st.return_job_id').andOn('rj.shop_id', 'st.shop_id'); })
+      .where({ 'st.shop_id': shopId, 'st.trigger': 'return_restock', 'rj.origin': 'customer_return' });
+    const restockRow = await restocked().sum('st.quantity_placed as total_restocked').first();
 
     const totalRefunds = Number(summaryRow?.total_refunds ?? 0);
     // ISS-254: use actual cash refunded (total_refund_amount) not order line totals
@@ -146,7 +153,7 @@ export async function computeReturnsIntelligence(
     const totalUnitsRestocked = Number(restockRow?.total_restocked ?? 0);
     const restockRatePct = totalUnitsReturned > 0
       ? Math.min(100, Math.round((totalUnitsRestocked / totalUnitsReturned) * 1000) / 10)
-      : 0;
+      : null;
 
     /**
      * TOTAL ORDERS (for return rate computation)
@@ -156,7 +163,7 @@ export async function computeReturnsIntelligence(
       .count('lasyncro_order_id as total')
       .first();
     const totalOrders = Number(totalOrdersRow?.total ?? 1);
-    const avgReturnRatePct = Math.round((totalRefunds / totalOrders) * 1000) / 10;
+    const avgReturnRatePct = Math.round((Number(summaryRow?.refunded_orders ?? 0) / totalOrders) * 1000) / 10;
 
     /**
      * RECOVERY RATE (headline KPI, money-based)
@@ -190,6 +197,7 @@ export async function computeReturnsIntelligence(
       total_margin_leakage: totalMarginLeakage,
       avg_return_rate_pct: avgReturnRatePct,
       total_units_returned: totalUnitsReturned,
+      total_units_refunded: Number(summaryRow?.total_units_refunded ?? 0),
       total_units_restocked: totalUnitsRestocked,
       restock_rate_pct: restockRatePct,
       recovery_rate_pct: recoveryRatePct,
@@ -202,10 +210,11 @@ export async function computeReturnsIntelligence(
      * ---------------------
      * Return rate, revenue leakage, and restock rate per variant.
      */
-    const variantRows = await trx('refund_executions as re')
-      .join('orders as o', 'o.lasyncro_order_id', 're.lasyncro_order_id')
-      .join('refund_execution_line_items as reli', 'reli.lasyncro_refund_execution_id', 're.lasyncro_refund_execution_id')
+    const variantRows = await trx('refund_execution_line_items as reli')
       .join('order_revenue_units as oru', 'oru.lasyncro_revenue_unit_id', 'reli.lasyncro_revenue_unit_id')
+      .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
+      // Left: the returns desk also receives units nobody has refunded.
+      .leftJoin('refund_executions as re', 're.lasyncro_refund_execution_id', 'reli.lasyncro_refund_execution_id')
       .leftJoin('variants as v', 'v.lasyncro_variant_id', 'oru.lasyncro_variant_id')
       .where('o.shop_id', shopId)
       .groupBy('oru.lasyncro_variant_id', 'v.title', 'oru.sku')
@@ -214,12 +223,14 @@ export async function computeReturnsIntelligence(
         'v.title as variant_title',
         'oru.sku',
         trx.raw('COUNT(DISTINCT re.lasyncro_refund_execution_id) as total_refunds'),
-        trx.raw('SUM(reli.refunded_quantity) as total_units_returned'),
-        trx.raw('SUM(reli.refunded_amount) as revenue_leakage'),
+        trx.raw('COUNT(DISTINCT re.lasyncro_order_id) as refunded_orders'),
+        trx.raw('SUM(reli.refunded_quantity) FILTER (WHERE reli.lasyncro_refund_execution_id IS NOT NULL) as total_units_refunded'),
+        trx.raw(`SUM(${returnedUnitsSql('reli', 'o.shop_id')}) as total_units_returned`),
+        trx.raw('COALESCE(SUM(reli.refunded_amount), 0) as revenue_leakage'),
         trx.raw(`
           SUM(
             CASE
-              WHEN oru.estimated_unit_cost IS NOT NULL
+              WHEN reli.lasyncro_refund_execution_id IS NOT NULL AND oru.estimated_unit_cost IS NOT NULL
               THEN oru.line_total - (oru.quantity * oru.estimated_unit_cost)
               ELSE NULL
             END
@@ -231,12 +242,11 @@ export async function computeReturnsIntelligence(
      * RESTOCK RATE PER VARIANT
      * ------------------------
      */
-    const restockByVariant = await trx('inventory_movements')
-      .where({ shop_id: shopId, movement_type: 'refund_return' })
-      .groupBy('lasyncro_variant_id')
+    const restockByVariant = await restocked()
+      .groupBy('st.lasyncro_variant_id')
       .select(
-        'lasyncro_variant_id',
-        trx.raw('SUM(quantity_delta) as restocked_quantity'),
+        'st.lasyncro_variant_id',
+        trx.raw('SUM(st.quantity_placed) as restocked_quantity'),
       );
 
     const restockMap = new Map(
@@ -271,13 +281,15 @@ export async function computeReturnsIntelligence(
         sku: row.sku ?? null,
         total_refunds: refundCount,
         total_units_returned: unitsReturned,
+        total_units_refunded: Number(row.total_units_refunded ?? 0),
         total_units_restocked: unitsRestocked,
         revenue_leakage: Number(row.revenue_leakage ?? 0),
         margin_leakage: row.margin_leakage != null ? Number(row.margin_leakage) : null,
-        return_rate_pct: Math.round((refundCount / variantOrderCount) * 1000) / 10,
+        // Refunds against orders: it says nothing about whether the item came back.
+        refund_rate_pct: Math.round((Number(row.refunded_orders ?? 0) / variantOrderCount) * 1000) / 10,
         restock_rate_pct: unitsReturned > 0
           ? Math.min(100, Math.round((unitsRestocked / unitsReturned) * 1000) / 10)
-          : 0,
+          : null,
       };
     });
 
@@ -315,13 +327,13 @@ export async function computeReturnsIntelligence(
      * unassessed = item_condition IS NULL — stock in warehouse with no decision.
      */
     const conditionRows = await trx('refund_execution_line_items as reli')
-      .join('refund_executions as re', 're.lasyncro_refund_execution_id', 'reli.lasyncro_refund_execution_id')
-      .join('orders as o', 'o.lasyncro_order_id', 're.lasyncro_order_id')
+      .join('order_revenue_units as oru', 'oru.lasyncro_revenue_unit_id', 'reli.lasyncro_revenue_unit_id')
+      .join('orders as o', 'o.lasyncro_order_id', 'oru.lasyncro_order_id')
       .where('o.shop_id', shopId)
       .groupBy('reli.item_condition')
       .select(
         'reli.item_condition as condition',
-        trx.raw('SUM(reli.refunded_quantity) as unit_count'),
+        trx.raw(`SUM(${returnedUnitsSql('reli', 'o.shop_id')}) as unit_count`),
       );
 
     const conditionMap = new Map(

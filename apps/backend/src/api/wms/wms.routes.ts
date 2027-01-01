@@ -101,6 +101,7 @@ import {
   httpBulkGenerateShippingLabels,
   httpGetLiveActivity,
   httpGetOrdersLiveActivity,
+  httpGetRecoverableShortages,
 } from './wms.controller.js';
 import { httpGetPackedHandoffQueue, httpConfirmParcelHandover, httpGetShippingProblems } from './wms.handoff.controller.js';
 import {
@@ -1588,6 +1589,12 @@ router.get(
   '/orders-live-activity',
   authenticateToken, requireFt2, requireCapability('orders.live_map'), requireAction('wms:read'),
   httpGetOrdersLiveActivity
+);
+
+router.get(
+  '/recoverable-shortages',
+  authenticateToken, requireFt2, requireCapability('overview.live_map'), requireAction('wms:read'), requireProblemCenterRoute(),
+  httpGetRecoverableShortages
 );
 
 export default router;

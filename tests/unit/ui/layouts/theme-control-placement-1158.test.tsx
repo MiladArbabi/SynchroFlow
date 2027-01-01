@@ -218,3 +218,13 @@ describe('sidenav footer theme control', () => {
     expect(mockSetMode).toHaveBeenCalledWith('light');
   });
 });
+
+describe('MAP-05 P6-C C3: the logo follows the resolved theme', () => {
+  it.each([['light', 'dark', '/logo.png'], ['dark', 'light', '/logo-dark.png'], ['system', 'dark', '/logo-dark.png'], ['system', 'light', '/logo.png']])(
+    'P6C-C3-1: mode %s with a %s system shows %s', (mode, system, logo) => {
+      mockMode = mode as typeof mockMode;
+      mockSystemMode = system as typeof mockSystemMode;
+      renderTopnav();
+      expect(screen.getByRole('img', { name: 'LaSyncro' })).toHaveAttribute('src', logo);
+    });
+});

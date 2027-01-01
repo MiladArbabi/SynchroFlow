@@ -121,7 +121,7 @@ export async function ensurePostErasureBaseline(
   await trx('shops').where({ id: shopId }).update({
     name: shopDomain,
     timezone_source: 'shopify',
-    timezone: timezone ?? trx.raw('DEFAULT'),
+    timezone: timezone ?? null,
   });
 
   const rootLocationCode = `WH-${shopId}-ROOT`;

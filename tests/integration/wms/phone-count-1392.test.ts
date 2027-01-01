@@ -282,6 +282,30 @@ it('the phone corrects its saved count through the existing correction, and only
   expect(await stock()).toEqual(before);
 });
 
+it('the phone gets the scans that confirm its bin, without a shop-wide lookup; a shared value is left out (Release D slice 1)', async () => {
+  const w = await count(fx.A);
+  const shop_id = fx.shop.shopId;
+  const add = (location_code: string, parent_location_code: string, type: string, barcode: string | null = null) => T(fx, async trx => {
+    const root = await trx('warehouse_locations').where({ shop_id, location_code: w.location }).first('warehouse_id');
+    await trx('warehouse_locations').insert({ shop_id, warehouse_id: root.warehouse_id, location_code, parent_location_code, type,
+      zone_type: type === 'bin' ? 'pick' : null, barcode, active: true });
+  });
+  await add('S1-A', w.location, 'lane');
+  await add('S1-B', 'S1-A', 'bin', 'S1 label');
+  await T(fx, trx => trx('inventory_recount_lines').where({ recount_line_id: w.lineId }).update({ location_code: 'S1-B' }));
+  const phone = await phoneFor(fx.A.userId);
+  await active(phone, w.taskId);
+  const scans = async () => (await send('get', `${WMS}/recount-tasks/${w.taskId}/lines`, phone)).body.lines[0].location_scans;
+  expect(await scans()).toEqual(['S1-B', 'S1 label', 'S1-A-S1-B']);
+  await add('S1-A-S1-B', w.location, 'bin');
+  expect(await scans()).toEqual(['S1-B', 'S1 label']);
+  // Other spellings are other locations, so they never appear in this bin's list (correction B2).
+  await add('s1-b', w.location, 'bin', 'LOC-S1-B');
+  expect(await scans()).toEqual(['S1-B', 'S1 label']);
+  // The device boundary is unchanged: a phone still cannot look up any location.
+  expect(answer(await send('post', `${WMS}/location/resolve`, phone).send({ scanned_value: 'S1-B' }))).toEqual([403, 'PHONE_ROUTE_FORBIDDEN']);
+});
+
 it('a phone session names its own shop, which Count recovery is bound to (CS-1)', async () => {
   const worker = await createMember(fx.shop.shopId, 'phone-count-shop');
   const res = await send('get', `${PHONE}/session`, await phoneFor(worker.userId));

@@ -59,7 +59,7 @@ it('selection keeps its emphasis, dims the unrelated, and never dims a problem l
   click(box(v, 'B'));
   wait(500);
   expect(card(v)!.getAttribute('data-pinned')).toBe('true');
-  expect([opacity(v, 'B'), opacity(v, 'A'), opacity(v, 'BAD')]).toEqual(['1', '0.55', '1']);
+  expect([opacity(v, 'B'), opacity(v, 'A'), opacity(v, 'BAD')]).toEqual(['1', '0.4', '1']); // P6-A: 0.55 before, when an outline also showed it.
 });
 
 it('a selected level keeps its rack at full strength', () => {

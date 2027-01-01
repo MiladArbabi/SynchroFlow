@@ -8,6 +8,7 @@ import { resolveCommercialActionContext } from '../../services/alerts/resolveCom
 import { resolveAlertAction, type AlertAction, type AlertActionInput } from '../../services/alerts/alertActionResolver.js';
 import { foundationalLowStock, lowStockAlertAction } from '../../services/alerts/lowStockAlertAction.js';
 import { isActionAllowed } from '../../services/permissions/permissionCache.service.js';
+import { retireResolvedAlerts } from '../../services/alerts/operationalAlertLifecycle.js';
 
 /** Owner-ratified financial visibility: fails closed; same per-role check as requireAction. */
 async function canReadSensitiveFinances(req: Request): Promise<boolean> {
@@ -83,8 +84,10 @@ export const httpGetAlerts = async (req: Request, res: Response) => {
     const alertType = req.query.alert_type as string | undefined;
     // STOCK-PROTECT-03 Slice 3A: resolved ONCE per request, not per row.
     const commercialContext = resolveCommercialActionContext(standardContextForTier(resolveTier(req)));
-    const { alerts, lowStock } = await db.transaction(async (trx) => {
+    const { alerts, capped, lowStock } = await db.transaction(async (trx) => {
       await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
+      // D4-B: the inbox shows outstanding work, whichever path resolved the rest.
+      await retireResolvedAlerts(trx, shopId);
       const q = trx('alerts')
         .where({ shop_id: shopId })
         .modify((qb) => {
@@ -134,7 +137,8 @@ export const httpGetAlerts = async (req: Request, res: Response) => {
       }
 
       const rows = await q;
-      return { alerts: rows, lowStock: await foundationalLowStock(trx, shopId, rows, commercialContext) };
+      // D4: read the limit before later filtering can shrink the page.
+      return { alerts: rows, capped: rows.length >= limit, lowStock: await foundationalLowStock(trx, shopId, rows, commercialContext) };
     });
 
     const costVisible = await canReadSensitiveFinances(req);
@@ -148,7 +152,7 @@ export const httpGetAlerts = async (req: Request, res: Response) => {
 
     return res.status(200).json({
       data,
-      meta: { total: data.length, status },
+      meta: { total: data.length, status, capped },
     });
 
   } catch (error) {

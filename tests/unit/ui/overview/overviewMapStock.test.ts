@@ -25,7 +25,7 @@ describe('Overview signed stock inspection', () => {
       expect.objectContaining({label: 'P', values: [0, 0, 0]}),
       expect.objectContaining({label: 'B', values: [-2, -3, 1], tone: 'critical'}),
     ]));
-    expect(parent.qualification).toBe('Last loaded recorded stock');
+    expect(parent.qualification).toBe('Last loaded');
   });
   it('distinguishes signed discrepancy, confirmed empty, normal fully reserved, and missing evidence', () => {
     const zones = [zone('P', 'shelf', null), zone('NEG', 'bin', 'P'), zone('ZERO', 'bin', 'P'), zone('RESERVED', 'bin', 'P'), zone('UNKNOWN', 'bin', 'P')];
@@ -38,10 +38,17 @@ describe('Overview signed stock inspection', () => {
     expect(result.presentation.ZERO.state).toBe('neutral');
     expect(result.presentation.RESERVED.state).toBe('neutral');
     // C5 (owner, 2026-12-25): unknown stock is inspectable, says so, and claims no quantity.
-    expect(result.pulses.UNKNOWN.rows).toEqual([{label: 'Stock', value: 'Unknown'}]);
+    expect(result.pulses.UNKNOWN.rows).toEqual([{label: 'Stock', value: 'No stock record'}]);
     expect(result.presentation.UNKNOWN).toBeUndefined();
     expect(result.pulses.NEG.rows).toEqual(expect.arrayContaining([{label: 'On hand', value: '-2 units'}]));
     expect(result.pulses.NEG.rows).toEqual(expect.arrayContaining([{label: 'Available', value: '-2 units'}]));
+  });
+
+  it('says an answer without a record is the last loaded one after a failed refresh', () => {
+    const bin = [zone('B', 'bin', null)];
+    expect(projectOverviewStock(bin, {}, null, true).pulses.B).toMatchObject({ qualification: 'Last loaded', rows: [{label: 'Stock', value: 'No stock record'}] });
+    expect(projectOverviewStock(bin, {}, null, false).pulses.B.qualification).toBeUndefined();
+    expect(projectOverviewStock(bin, undefined, null, true).pulses.B).toMatchObject({ qualification: undefined, rows: [{label: 'Stock', value: 'Unavailable'}] });
   });
 
   it('aggregates recorded descendants once and reports unpositioned unknown descendants', () => {
@@ -49,10 +56,10 @@ describe('Overview signed stock inspection', () => {
     const result = projectOverviewStock(zones, {P: stock(1, 1, 0), B: stock(2, 1, 1), C: stock(3, 3, 0)}, 'P', true);
     expect(result.pulses.P.rows).toEqual(expect.arrayContaining([
       {label: 'Recorded sum (partial)', value: '6 on hand · 5 available · 1 reserved'},
-      {label: 'Coverage', value: '1 location unknown'},
+      {label: 'No stock record', value: '1 location'},
     ]));
-    expect(result.pulses.P.qualification).toBe('Last loaded recorded stock');
-    expect(result.pulses.P.rows.some(row => row.label === 'U' && row.value === 'Stock unknown')).toBe(true);
+    expect(result.pulses.P.qualification).toBe('Last loaded');
+    expect(result.pulses.P.rows.some(row => row.label === 'U' && row.value === 'No stock record')).toBe(true);
   });
   it('prioritizes negative variants in the bounded hover while retaining every pinned variant', () => {
     const variants = Array.from({length: 22}, (_, i) => ({
@@ -72,8 +79,8 @@ describe('Overview signed stock inspection', () => {
 
   it('labels an entirely unknown parent total unknown instead of reporting zero', () => {
     const result = projectOverviewStock([zone('P', 'shelf', null), zone('B', 'bin', 'P')], {}, 'P', false);
-    expect(result.pulses.P.rows).toContainEqual({label: 'Recorded sum (partial)', value: 'Unknown'});
-    expect(result.pulses.P.rows).toContainEqual({label: 'Coverage', value: '2 locations unknown'});
+    expect(result.pulses.P.rows).toContainEqual({label: 'Recorded sum (partial)', value: 'No stock record'});
+    expect(result.pulses.P.rows).toContainEqual({label: 'No stock record', value: '2 locations'});
   });
 
 });
@@ -92,8 +99,8 @@ it('distinguishes unknown direct parent stock from confirmed direct zero', () =>
   expect(partial.inspectable.has('P')).toBe(true);
   expect(partial.pulses.P.rows).toEqual(expect.arrayContaining([
     {label: 'Recorded sum (partial)', value: '4 on hand · 3 available · 1 reserved'},
-    {label: 'Coverage', value: '1 location unknown'},
-    expect.objectContaining({label: 'P', value: 'Stock unknown'}),
+    {label: 'No stock record', value: '1 location'},
+    expect.objectContaining({label: 'P', value: 'No stock record'}),
   ]));
 
   const complete = projectOverviewStock(
@@ -102,7 +109,6 @@ it('distinguishes unknown direct parent stock from confirmed direct zero', () =>
 
   expect(complete.pulses.P.rows).toEqual(expect.arrayContaining([
     {label: 'Total', value: '4 on hand · 3 available · 1 reserved'},
-    {label: 'Coverage', value: 'All locations recorded'},
     expect.objectContaining({label: 'P', value: '0 on hand · 0 available · 0 reserved'}),
   ]));
 });

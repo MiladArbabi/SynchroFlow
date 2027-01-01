@@ -32,6 +32,12 @@ export type ProblemTask = {
   resolution_action?: string | null;
   resolution_notes?: string | null;
   resolved_at?: string | null;
+  /** Status of the count a recount transfer handed this problem to. */
+  /** D4-B: the verified pick or receive exception this task belongs to. */
+  source_exception_id?: string | null;
+  pick_batch_id?: string | null;
+  source_exception_key?: string | null;
+  transfer_count_status?: string | null;
   unit_status?: string | null;
   unit_location_code?: string | null;
   receive_custody_verified?: boolean | null;
@@ -175,7 +181,7 @@ export type ShippingProblem = {
   since: string;
   title: string;
   message: string;
-  actions: Array<'reconcile' | 'acknowledge' | 'handover' | 'outbound'>;
+  actions: Array<'authorize_resend' | 'reconcile' | 'acknowledge' | 'handover' | 'outbound'>;
 };
 
 export const shippingOrderLabel = (p: Pick<ShippingProblem, 'external_order_id' | 'external_order_name' | 'lasyncro_order_id'>) =>
@@ -223,6 +229,7 @@ export type OperationalState =
   | 'stow_in_progress'
   | 'needs_investigation'
   | 'investigating'
+  | 'transferred'
   | 'recovered'
   | 'resolved';
 
@@ -238,6 +245,7 @@ export const BUCKET_OF: Record<OperationalState, Bucket> = {
   needs_investigation: 'awaiting',
   stow_in_progress: 'progress',
   investigating: 'progress',
+  transferred: 'awaiting',
   recovered: 'resolved',
   resolved: 'resolved',
 };
@@ -252,6 +260,7 @@ export const STATE_LABEL: Record<OperationalState, string> = {
   stow_in_progress: 'Stow in progress',
   needs_investigation: 'Needs investigation',
   investigating: 'Investigating',
+  transferred: 'Transferred to count',
   recovered: 'Recovered',
   resolved: 'Completed',
 };
@@ -342,7 +351,7 @@ export type ItemAction =
    */
   | {
       kind: 'shipping_resolve';
-      action: 'reconcile' | 'acknowledge';
+      action: 'authorize_resend' | 'reconcile' | 'acknowledge';
       label: string;
       tone: 'primary' | 'secondary' | 'destructive';
       hint?: string;
@@ -498,6 +507,8 @@ export type QueueItem = {
   mine: boolean;
   inventory: InventoryNote | null;
   searchText: string;
+  /** D4-B: the separate obligations of one source exception, each with its own actions. */
+  members?: QueueItem[];
 };
 
 function taskName(t: ProblemTask): string {
@@ -508,6 +519,7 @@ function taskName(t: ProblemTask): string {
 
 function taskState(t: ProblemTask, offered: ResolutionAction[]): OperationalState {
   if (!isOpen(t)) {
+    if (t.resolution_action === 'transfer_to_recount' && t.transfer_count_status !== 'committed') return 'transferred';
     return isReceiveUnitTask(t) && t.resolution_action === 're_stow' && t.recovery_stow_status === 'completed'
       ? 'recovered'
       : 'resolved';
@@ -620,6 +632,7 @@ export function taskToItem(t: ProblemTask, opts: BuildOptions): QueueItem {
   const next =
     state === 'recovered' ? `Recovered at ${t.recovery_stow_location_code ?? 'storage'}`
       : state === 'resolved' ? resolutionLabel(t.resolution_action)
+        : state === 'transferred' ? 'Waiting on the count'
         : state === 'awaiting_stow' ? 'Next: scan the exact unit into a storage bin'
           : state === 'stow_in_progress' ? 'Stow claimed by an operator'
             : state === 'awaiting_receive_close' ? 'Waiting for the Receive to close'
@@ -664,6 +677,7 @@ export function resolutionLabel(action: string | null | undefined): string {
     case 'write_off': return 'Written off';
     case 'quarantine': return 'Quarantined';
     case 're_stow': return 'Re-stowed';
+    case 'transfer_to_recount': return 'Closed by count';
     default: return 'Completed';
   }
 }
@@ -758,9 +772,16 @@ export function shippingToItem(p: ShippingProblem, opts: Pick<BuildOptions, 'can
 
   // reconcile / acknowledge are gated by the shipping endpoint's own
   // can_resolve (wms:writeback:resolve) — passed in as canResolve.
+  if (opts.canResolve && offered.has('authorize_resend')) {
+    actions.push({
+      kind: 'shipping_resolve', action: 'authorize_resend', tone: 'primary', label: 'Authorize resend',
+      confirm: 'Authorize one resend? Shopify is checked again first; the shipment is sent only if Shopify still shows no fulfillment.',
+      noteRequired: true, noteLabel: 'What you checked in Shopify',
+    });
+  }
   if (opts.canResolve && offered.has('reconcile')) {
     actions.push({
-      kind: 'shipping_resolve', action: 'reconcile', tone: 'primary', label: 'Check Shopify',
+      kind: 'shipping_resolve', action: 'reconcile', tone: offered.has('authorize_resend') ? 'secondary' : 'primary', label: 'Check Shopify',
       hint: 'Asks Shopify whether the fulfillment exists. Nothing is sent to Shopify.',
     });
   }
@@ -823,6 +844,39 @@ export function shippingToItem(p: ShippingProblem, opts: Pick<BuildOptions, 'can
  * hidden by source or type. Without cycle data (no Problem Center access) the
  * plain tasks remain.
  */
+/**
+ * One listing for the tasks of one source exception. It offers no action of its
+ * own: each obligation keeps its identity, evidence and decisions, and the
+ * listing stays open until the last one is settled.
+ */
+function sharedItem(members: QueueItem[]): QueueItem {
+  const open = members.filter((m) => m.bucket !== 'resolved');
+  const counted = open.length > 0 ? open : members;
+  const lead = [...counted].sort((a, b) => BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket])[0];
+  return {
+    ...lead,
+    key: `exception:${lead.task!.source_exception_key}`,
+    qty: counted.reduce((sum, m) => sum + m.qty, 0),
+    createdAt: counted.map((m) => m.createdAt).sort()[0],
+    mine: members.some((m) => m.mine),
+    actions: [],
+    inventory: null,
+    next: open.length > 0 ? `${open.length} of ${members.length} still open` : lead.next,
+    searchText: members.map((m) => m.searchText).join(' '),
+    members,
+  };
+}
+
+function bySourceException(items: QueueItem[]): QueueItem[] {
+  // Only a verified source key groups; an unlinked task is never merged.
+  const groups = new Map<string | QueueItem, QueueItem[]>();
+  for (const item of items) {
+    const key = item.task?.source_exception_key || item;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups.values()].map((members) => (members.length > 1 ? sharedItem(members) : members[0]));
+}
+
 export function buildQueue(
   tasks: ProblemTask[], cycles: PackCycle[], decisions: PackDecisionItem[],
   opts: BuildOptions, copy?: PackDecisionCopy, shipping: ShippingProblem[] = [],
@@ -830,7 +884,7 @@ export function buildQueue(
   const claimed = new Set(cycles.filter((c) => !c.resolved_locally).flatMap((c) => c.claimed_problem_task_ids ?? []));
   return [
     ...cycles.map(cycleToItem),
-    ...tasks.filter((t) => !(claimed.has(t.problem_task_id) && isOpen(t))).map((t) => taskToItem(t, opts)),
+    ...bySourceException(tasks.filter((t) => !(claimed.has(t.problem_task_id) && isOpen(t))).map((t) => taskToItem(t, opts))),
     ...decisions.map((d) => decisionToItem(d, opts, copy)),
     // Shipping resolution authority is the shipping endpoint's own can_resolve.
     ...shipping.map((p) => shippingToItem(p, { canResolve: opts.canResolveShipping === true })),
@@ -878,6 +932,9 @@ export function actionErrorMessage(err: unknown): string {
     classification_not_recoverable: 'This classification cannot be recovered.',
   };
   if (reason && REASONS[reason]) return REASONS[reason];
+  if (data?.data?.error === 'WRITEBACK_RESEND_NOT_PROVEN') {
+    return 'Shopify could not confirm that nothing was created, so no resend was authorized. Try again later.';
+  }
   if (data?.status === 409 && typeof data.data?.error === 'string') {
     return `${data.data.error}. The queue has been refreshed.`;
   }

@@ -12,7 +12,11 @@ const mockUsePickBatches = jest.fn();
 const mockFreeScan = { current: null as null | { active: boolean; scannerOwned: boolean; executionActive: boolean } };
 const mockScannerBusy = { current: false };
 
+// MAP-05 P5-B: stow and return obligations have their own suite; App.tsx always provides the plan they read.
+jest.mock('components/OpsConsole/useWorkObligationRows', () => ({ useWorkObligationRows: () => ({ rows: [], unavailable: [], pending: false }) }));
 // OPS-UX-01: the Console reads the count entitlement; App.tsx always provides it.
+// D4-C: the Problem Center summary has its own suite; no cases are read here.
+jest.mock('components/OpsConsole/useProblemCaseSummary', () => ({ useProblemCaseSummary: () => null, useResolvedProblemCount: () => 0 }));
 jest.mock('hooks/usePlanEntitlement', () => ({ usePlanEntitlement: () => ({ can: () => false }) }));
 jest.mock('react-router-dom', () => ({ useNavigate: () => mockNavigate }));
 
@@ -141,7 +145,7 @@ jest.mock('hooks/useAppTheme', () => ({
 }));
 
 import { OpsConsolePanel } from 'components/OpsConsole';
-import { GlobalSearch } from 'components/OpsConsole/GlobalSearch';
+import { GlobalSearch, locationInspectionPath } from 'components/OpsConsole/GlobalSearch';
 
 const searchResults: GlobalSearchResult[] = [
   { type: 'order', id: 'order-1', label: '100200', secondary: 'paid', meta: null, match: 'exact' },
@@ -430,7 +434,7 @@ describe('TopNav Global Search (MI-D20 placement; surviving GH search guarantees
     expect(screen.getByText('Pick exception on batch 12')).toBeInTheDocument();
     expect(screen.queryByTestId('ops-global-search-input')).not.toBeInTheDocument();
 
-    expect(screen.getByText('NOW')).toBeInTheDocument();
+    expect(screen.getByText('TO DO')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'HISTORY' }));
     expect(within(screen.getByTestId('ops-console-body')).getByText('HISTORY')).toBeInTheDocument();
     expect(screen.getByText('Resolved episode')).toBeInTheDocument();
@@ -525,7 +529,8 @@ describe('MI-D27 — Global Search category pills', () => {
     expect(mockUseGlobalSearch.mock.calls.every((call) => call[2] !== 'location')).toBe(true);
   });
 
-  it('a location result opens the existing Floor Planning spatial inspection for that exact location', () => {
+  // P6-A supersedes the Floor Planning destination of MI-D21: Overview is the warehouse map (UNIFIED-MAP-01).
+  it('a location result opens Overview with that exact location selected', () => {
     mockUseGlobalSearch.mockImplementation((query: string) => ({
       data: query.trim().length >= 2 ? { results: [locationResult] } : undefined,
       isLoading: false,
@@ -538,10 +543,15 @@ describe('MI-D27 — Global Search category pills', () => {
     expect(within(screen.getByRole('listbox', { name: 'Search results' })).getByText('LOCATION')).toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/floor-planning?location=A-01-PICK-02');
+    expect(mockNavigate).toHaveBeenCalledWith('/overview?location=A-01-PICK-02');
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
     expect(input).toHaveValue('');
     expect(screen.queryAllByTestId('entity-detail-modal')).toHaveLength(0);
   });
+});
+
+it('P6-A: the link carries the exact code, whatever characters it holds', () => {
+  expect(new URLSearchParams(locationInspectionPath('A&1 #2/+ä').split('?')[1]).get('location')).toBe('A&1 #2/+ä');
 });
 
 // ─── MI-D21 — SCANNER OWNERSHIP SUSPENDS SEARCH ──────────────────────────────

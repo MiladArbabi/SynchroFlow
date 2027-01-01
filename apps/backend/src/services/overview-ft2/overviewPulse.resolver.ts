@@ -8,7 +8,8 @@
 // at-risk, stuck).
 //
 // Sources (all per-shop, tenant-scoped, read in ONE transaction):
-//   - revenue_projection_daily          → today's gross revenue + yesterday delta
+//   - order_revenue_units_net + orders  → today's gross revenue + yesterday delta
+//     (the sales themselves, between moments of the Shop Clock)
 //   - orders_operational_control_snapshot → at-risk / blocked revenue, plus the
 //     OV-V1 structured blocked / inventory-waiting counts (latest row only)
 //   - readCurrentFulfillmentSlaSummary   → OV-V1 current past-SLA count/value
@@ -16,6 +17,8 @@
 // No customers/analytics dependency (customers module deprecated).
 // Caller MUST set app.current_tenant before invoking.
 
+import { readShopDate, readShopDayStart } from '../shop/shopClock.service.js';
+import { hasPaidRevenue } from '../shopify/shopifyOrderFinancials.service.js';
 import db from '@lasyncro/backend-core/db.js';
 import { readCurrentFulfillmentSlaSummary } from '../orders/fulfillmentSla.service.js';
 
@@ -27,14 +30,15 @@ export interface OverviewPulse {
    * labelled "today" (the reviewer account displayed 45-day-old revenue).
    * A day with no sales is a real and unremarkable state; showing 0 is
    * accurate, whereas showing an old number is not.
+   * P6-B C2: null when the shop's timezone is not known, so "today" is not known either.
    */
-  revenueToday: number;
+  revenueToday: number | null;
   /**
    * Delta vs the immediately preceding calendar day (also 0 when absent).
    * Both operands are now anchored to explicit dates, so this can no longer
    * compare two non-consecutive days that merely happen to be adjacent rows.
    */
-  revenueDeltaVsYesterday: number;
+  revenueDeltaVsYesterday: number | null;
   /** Revenue exposed but not yet lost (opctl). */
   atRiskRevenue: number | null;
   /** Revenue currently blocked from shipping (opctl). */
@@ -58,53 +62,22 @@ export interface OverviewPulse {
   pastSlaRevenue: number;
 }
 
-type RevenueDateWindow = {
-  today: string;
-  yesterday: string;
-};
+/** Moments: yesterday runs until `today`, today until `end`. */
+type RevenueWindow = { yesterday: Date; today: Date; end: Date };
 
-function formatShopLocalDate(timezone: string | null, now: Date): string {
-  const zone = timezone ?? 'UTC';
-
-  const format = (timeZone: string) =>
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(now);
-
-  let parts: Intl.DateTimeFormatPart[];
-  try {
-    parts = format(zone);
-  } catch {
-    console.warn('[overviewPulse] unknown timezone, falling back to UTC', { timezone });
-    parts = format('UTC');
-  }
-
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-
-  return `${get('year')}-${get('month')}-${get('day')}`;
-}
-
-export function resolveShopRevenueDateWindow(
-  timezone: string | null,
-  now: Date = new Date()
-): RevenueDateWindow {
-  const today = formatShopLocalDate(timezone, now);
-  const yesterdayDate = new Date(`${today}T00:00:00.000Z`);
-  yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
-
-  return {
-    today,
-    yesterday: yesterdayDate.toISOString().slice(0, 10),
-  };
+/** Null when the shop's timezone cannot be read: "today" is then not known, and no other day is shown in its place. */
+export function resolveShopRevenueWindow(timezone: string | null, now: Date = new Date()): RevenueWindow | null {
+  const date = readShopDate(timezone, now);
+  if (!date) return null;
+  const start = (offset: number) => readShopDayStart(timezone,
+    new Date(Date.parse(`${date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10))!;
+  return { yesterday: start(-1), today: start(0), end: start(1) };
 }
 
 export async function getOverviewPulse(shopId: number, now: Date = new Date()): Promise<OverviewPulse> {
   return db.transaction(async (trx) => {
-    // Both revenue_projection_daily and orders_operational_control_snapshot
-    // have strict RLS policies requiring app.current_tenant. Without SET LOCAL
+    // orders and orders_operational_control_snapshot have strict RLS
+    // policies requiring app.current_tenant. Without SET LOCAL
     // both queries silently return zero rows even with an explicit shop_id filter.
     // This function owns its queries and therefore owns its own tenant context.
     await trx.raw(`SET LOCAL "app.current_tenant" = '${shopId}'`);
@@ -112,32 +85,25 @@ export async function getOverviewPulse(shopId: number, now: Date = new Date()): 
     const shopRow = await trx('shops')
       .where({ id: shopId })
       .first('timezone');
-    const { today, yesterday } = resolveShopRevenueDateWindow(shopRow?.timezone ?? null, now);
+    const period = resolveShopRevenueWindow(shopRow?.timezone ?? null, now);
 
-    // OV-122: query the two specific calendar dates rather than the two most
-    // recent rows. Missing row = no sales that day = 0, not "unknown".
-    /**
-     * OV-122: Postgres labels the rows, not JS. A DATE column comes back as
-     * local midnight, so new Date(...).toISOString() shifts it into the
-     * previous day for any timezone east of UTC — building map keys that way
-     * silently mismatched every row (Stockholm is UTC+2 in summer).
-     * Comparing dates in SQL keeps a single source of truth for "today".
-     */
-    const revenueRows = await trx('revenue_projection_daily')
-      .where({ shop_id: shopId })
-      .whereIn('revenue_date', [today, yesterday])
-      .select(
-        trx.raw('revenue_date::text as revenue_date'),
-        'gross_revenue'
+    // P6-B C3: the sales themselves, not the stored daily rows. A change of timezone (install, reconnect, reinstall, settings) moves
+    // the moments above and no sale, so timezone and revenue always belong together, also while another transaction changes it.
+    // Same meaning as the daily rows: net of refunds, paid orders only, by the moment of the order. No sales is 0, not "unknown".
+    // P6-B C4: a day is rounded to two decimals after it is added up, as in the daily rows, and the difference is of the two amounts
+    // shown. An amended order has six decimals. Postgres does the arithmetic, so there is no floating point in it.
+    const day = (side: '>=' | '<') => `ROUND(COALESCE(SUM(runet.net_revenue) FILTER (WHERE o.order_created_at ${side} ?), 0), 2)`;
+    const revenue = period && await trx('orders as o')
+      .join('order_revenue_units_net as runet', 'runet.lasyncro_order_id', 'o.lasyncro_order_id')
+      .where('o.shop_id', shopId)
+      .where('o.order_created_at', '>=', period.yesterday).where('o.order_created_at', '<', period.end)
+      .whereRaw(hasPaidRevenue())
+      .first(
+        trx.raw(`${day('>=')} as today`, [period.today]),
+        trx.raw(`${day('>=')} - ${day('<')} as delta`, [period.today, period.today])
       );
-
-  const revenueToday = Number(
-    revenueRows.find((r: { revenue_date: string }) => r.revenue_date === today)?.gross_revenue ?? 0
-  );
-  const revenueYesterday = Number(
-    revenueRows.find((r: { revenue_date: string }) => r.revenue_date === yesterday)?.gross_revenue ?? 0
-  );
-  const revenueDeltaVsYesterday = revenueToday - revenueYesterday;
+    const revenueToday = revenue && Number(revenue.today);
+    const revenueDeltaVsYesterday = revenue && Number(revenue.delta);
 
    // --- Operational revenue control: latest snapshot_date row ---
    // One read; every snapshot-derived field below comes from this same row.

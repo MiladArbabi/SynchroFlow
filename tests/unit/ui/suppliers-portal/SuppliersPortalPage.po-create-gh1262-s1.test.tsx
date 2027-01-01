@@ -95,7 +95,8 @@ const recordingAdapter: AxiosAdapter = async (config: InternalAxiosRequestConfig
 
   const isPoCreate = config.method === 'post' && config.url === '/api/v1/suppliers/purchase-orders';
   return {
-    data: isPoCreate ? { purchase_order: { id: 'po-gh1262-s1' } } : {},
+    data: isPoCreate ? { purchase_order: { id: 'po-gh1262-s1' } }
+      : config.url === '/api/v1/modules/returns/correlation' ? { data: [], suppliers: [] } : {},
     status: isPoCreate ? 201 : 200,
     statusText: isPoCreate ? 'Created' : 'OK',
     headers: {},

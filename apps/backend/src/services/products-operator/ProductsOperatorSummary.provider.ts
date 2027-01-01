@@ -59,8 +59,9 @@ export interface ProductsOperatorSummary {
     variantTitle: string | null;
     sku: string | null;
     unitsReturned: number;
+    unitsRefunded: number;
     revenueLeakage: number;
-    returnRatePct: number;
+    refundRatePct: number;
   }>;
 
   // Products missing product code — grouped by product name
@@ -148,8 +149,9 @@ export async function getProductsOperatorSummary(input: {
       variantTitle: r.variantTitle,
       sku: r.sku,
       unitsReturned: r.unitsReturned,
+      unitsRefunded: r.unitsRefunded,
       revenueLeakage: r.revenueLeakage,
-      returnRatePct: r.returnRatePct,
+      refundRatePct: r.refundRatePct,
     })),
 
     noSkuProducts: facts.noSkuProducts,

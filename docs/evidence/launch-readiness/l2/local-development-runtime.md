@@ -5,11 +5,16 @@ This is the local workflow for the existing isolated L2 acceptance environment. 
 ```sh
 ~/.lasyncro/l2-acceptance/l2ctl.sh start local
 ~/.lasyncro/l2-acceptance/l2ctl.sh status local
+~/.lasyncro/l2-acceptance/l2ctl.sh verify
 ~/.lasyncro/l2-acceptance/l2ctl.sh stop local
 ~/.lasyncro/l2-acceptance/l2ctl.sh oauth STORE.myshopify.com
 ```
 
 Start waits for the dedicated PostgreSQL, Redis and RabbitMQ containers to report healthy, starts them if stopped, and starts the backend, frontend and localhost OAuth bridge as per-user launchd jobs. It reuses existing listeners only after identifying them as the dedicated acceptance processes. The frontend is at http://localhost:5174. Stop affects those three local processes and leaves the infrastructure running and its volumes intact. A conflicting port or missing compiled backend stops the command with an error; inspect the reported issue and logs under `~/.lasyncro/l2-acceptance/logs/`. A deliberate backend source rebuild remains an explicit separate operation (`l2ctl.sh build`); restarting does not compile source.
+
+`status` says only that the processes answer. `verify` proves that they run the current code (RUNTIME-FRESHNESS-01, `engineering_workflow.md`); it takes about 15 seconds and is required before live acceptance. `start local` runs it before and after starting and refuses on a mismatch; `oauth` runs it before a sign-in. Each run writes an evidence file to `~/.lasyncro/l2-acceptance/evidence/runtime-freshness/`.
+
+When it blocks, use the fix it prints. `l2ctl.sh build` compiles only the backend; a stale shared package needs its own build. Plain `npm run migrate` targets the root `.env` database, not acceptance.
 
 Ordinary startup does not initiate OAuth. Continue using an existing authenticated browser session for as long as it remains legitimately valid. If reauthentication is needed, run the OAuth command with the **full lowercase domain of an existing authorized development store**, for example:
 

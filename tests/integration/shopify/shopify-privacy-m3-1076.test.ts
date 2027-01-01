@@ -219,12 +219,21 @@ describe('M3 shop/redact', () => {
     await seedOpeningEvidence(b);
     const one = Object.fromEntries(L2_TABLES.map(t => [t, 1]));
     expect(await openingEvidenceCounts(a.shopId)).toEqual(one);
+    // Customer erasures stopped on their identity keep it for the founder, but not beyond the shop's own erasure.
+    const stopped = { topic: 'customers/redact', status: 'ESCALATED', error_code: 'CUSTOMER_ID_UNRESOLVED',
+      customer_email_digest: 'a'.repeat(64), requested_order_ids: ['1'] };
+    for (const s of [a, b]) await adminDb('shopify_privacy_requests').insert({ ...stopped, shop_id: s.shopId,
+      shop_domain: s.domain, event_id: crypto.randomUUID() });
+    const stoppedOf = (s: { shopId: number }) => adminDb('shopify_privacy_requests')
+      .where({ shop_id: s.shopId, topic: 'customers/redact' }).first('customer_email_digest', 'requested_order_ids');
 
     await uninstall(a);
     expect((await shopRedact(a)).status).toBe(200);
     const receipt = await receiptOf(a);
     expect(receipt).toMatchObject({ status: 'ESCALATED', error_code: 'EXTERNAL_ERASURE_OUTSTANDING' });
     expect(receipt.db_redacted_at).not.toBeNull();
+    expect(await stoppedOf(a)).toEqual({ customer_email_digest: null, requested_order_ids: null });
+    expect(await stoppedOf(b)).toEqual({ customer_email_digest: 'a'.repeat(64), requested_order_ids: ['1'] });
     expect(await residualTables(a.shopId)).toEqual([]);
     expect(await openingEvidenceCounts(a.shopId)).toEqual(Object.fromEntries(L2_TABLES.map(t => [t, 0])));
 

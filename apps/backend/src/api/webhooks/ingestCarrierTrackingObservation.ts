@@ -154,6 +154,13 @@ export async function ingestCarrierTrackingObservation(
       });
     }
 
+    // D4-B: a later recognised status answers the earlier unreadable one.
+    if (mappedEventType !== null) {
+      await trx('alerts')
+        .where({ shop_id: shopId, alert_key: `carrier_webhook:${shipment.id}:carrier_unknown_status`, is_active: true })
+        .update({ is_active: false, resolved_at: new Date(), updated_at: new Date() });
+    }
+
     if (mappedEventType === 'exception') {
       await trx('alerts')
         .insert({
@@ -200,7 +207,7 @@ export async function ingestCarrierTrackingObservation(
           is_active: true,
         })
         .onConflict(['shop_id', 'alert_key'])
-        .merge(['is_active', 'message', 'updated_at']);
+        .merge({ is_active: true, resolved_at: null, message: trx.raw('excluded.message'), updated_at: new Date() });
     }
   } else {
     console.warn('[CARRIER_TRACKING_PROJECTION_SKIPPED_STALE_OR_TERMINAL]', {

@@ -344,3 +344,27 @@ test.each([false,true])(
   expect(adapter.submit).not.toHaveBeenCalled();
  }
 );
+
+describe('Release D slice 1: settlement by full address',()=>{
+ const known:Record<string,{location_code:string;barcode:string|null}>={'Z-09-PB':{location_code:'PB',barcode:'PB-BARCODE'},'PB-BARCODE':{location_code:'PB',barcode:'PB-BARCODE'},'A-01-DEST':{location_code:'DEST',barcode:null}};
+ const release=(bin:string,destination:string,resolveLocation:jest.Mock)=>{
+  const submit=jest.fn().mockResolvedValue(undefined);
+  render(<Flow canDecideLoss item={item} recovery={{scopeKey:'7:9',read:()=>null,submit,check:jest.fn(),resolveLocation}} onExit={jest.fn()} onSettled={jest.fn()}/>);
+  fireEvent.change(screen.getByLabelText('Scan Problem Bin code'),{target:{value:bin}});fireEvent.change(screen.getByLabelText('Scan exact unit label'),{target:{value:'LSU-a'}});
+  fireEvent.change(screen.getByLabelText('Scan release destination'),{target:{value:destination}});fireEvent.click(screen.getByRole('button',{name:'Release verified unit'}));
+  return submit;
+ };
+ test('addresses are stored as internal codes; a scanned override stays the recorded proof',async()=>{
+  const lookup=jest.fn(async(scan:string)=>known[scan]??null);
+  const byAddress=release('Z-09-PB','A-01-DEST',lookup);
+  await waitFor(()=>expect(byAddress).toHaveBeenCalledWith('registration',expect.objectContaining({problem_bin_scan:'PB',destination_scan:'DEST'}),'PB'));
+ });
+ test('an override and an unknown value are sent as scanned, for the server to judge',async()=>{
+  const submit=release('PB-BARCODE','NOWHERE',jest.fn(async(scan:string)=>known[scan]??null));
+  await waitFor(()=>expect(submit).toHaveBeenCalledWith('registration',expect.objectContaining({problem_bin_scan:'PB-BARCODE',destination_scan:'NOWHERE'}),'PB'));
+ });
+ test('an ambiguous label settles nothing',async()=>{
+  const submit=release('Z-09-PB','TWICE',jest.fn(async(scan:string)=>{if(scan==='TWICE')throw {response:{status:409,data:{error:'This label matches more than one location.'}}};return known[scan]??null;}));
+  await screen.findByText('This label matches more than one location.');expect(submit).not.toHaveBeenCalled();
+ });
+});

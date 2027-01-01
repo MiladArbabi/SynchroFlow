@@ -95,9 +95,19 @@ function OnboardingSettingsModalShell(props: SettingsModalShellProps) {
   const continuationReady = entryBaseline.current === 'eligible' &&
     persistenceSucceeded && firstEntry && externalLocationMapped === true;
 
+  // D4 — the verified save closes Settings; setup continues on Overview.
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!continuationReady) return;
+    navigate('/overview', {
+      replace: true,
+      state: { onboardingContinuation: SHOPIFY_LOCATION_CONTINUATION },
+    });
+  }, [continuationReady, navigate]);
+
   return (
     <ShopifyLocationPersistenceContext.Provider value={reportPersistence}>
-      <SettingsModalSurface {...props} continuationReady={continuationReady} />
+      <SettingsModalSurface {...props} />
     </ShopifyLocationPersistenceContext.Provider>
   );
 }
@@ -105,8 +115,7 @@ function OnboardingSettingsModalShell(props: SettingsModalShellProps) {
 function SettingsModalSurface({
   children,
   returnLocation,
-  continuationReady = false,
-}: SettingsModalShellProps & { continuationReady?: boolean }) {
+}: SettingsModalShellProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [query, setQuery] = useState('');
@@ -138,17 +147,6 @@ function SettingsModalSurface({
     }
 
     navigate('/overview', { replace: true });
-  };
-
-  const handleCloseX = () => {
-    if (!continuationReady) {
-      handleClose();
-      return;
-    }
-    navigate('/overview', {
-      replace: true,
-      state: { onboardingContinuation: SHOPIFY_LOCATION_CONTINUATION },
-    });
   };
 
   const handleNavigate = (path: string) => {
@@ -392,20 +390,11 @@ function SettingsModalSurface({
           >
           <IconButton
             aria-label="Close settings"
-            onClick={handleCloseX}
+            onClick={handleClose}
             size="small"
             sx={{
-              color: continuationReady ? 'var(--accent)' : 'var(--ink-3)',
-              bgcolor: continuationReady ? 'var(--accent-ghost)' : 'var(--surface)',
-              ...(continuationReady && {
-                // Established teaching rhythm: perceptible emphasis without layout motion.
-                animation: 'settingsContinuationAccent 2.4s ease-in-out infinite',
-                '@keyframes settingsContinuationAccent': {
-                  '0%, 100%': { opacity: 1 },
-                  '50%': { opacity: 0.35 },
-                },
-                '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-              }),
+              color: 'var(--ink-3)',
+              bgcolor: 'var(--surface)',
               '&:hover': {
                 bgcolor: 'var(--bg-2)',
                 color: 'var(--ink)',

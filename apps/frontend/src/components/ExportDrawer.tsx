@@ -14,6 +14,7 @@ import { useId, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Typography, IconButton, CircularProgress, Unstable_TrapFocus as FocusTrap } from '@mui/material';
 import { X, Download, Lock } from 'lucide-react';
+import axios from 'axios';
 import { axiosInstance } from 'api/axiosConfig';
 import { isEntitlementDenial } from 'api/entitlementDenial';
 import { QUICK_REPORTS, MIME, type QuickReport } from '../config/exportReports';
@@ -62,6 +63,8 @@ function ExportRow({
     } catch (err) {
       if (isEntitlementDenial(err)) {
         setError('Custom column selection is available on Growth. Export the standard columns, or upgrade to continue.');
+      } else if (axios.isAxiosError(err) && err.response?.status === 409) {
+        setError('This period needs your shop timezone. Set it in Settings, Localization, or export all time.');
       } else {
         setError('Export failed — please try again.');
       }

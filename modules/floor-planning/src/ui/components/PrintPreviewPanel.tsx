@@ -31,6 +31,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
   Box,
   Typography,
@@ -40,8 +41,9 @@ import {
   FormControlLabel,
   Button,
   Divider,
+  IconButton,
 } from '@mui/material';
-import { Printer, ExternalLink, Download, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Printer, ExternalLink, Download, CheckCircle2, AlertTriangle } from 'lucide-react';
 import JsBarcode from 'jsbarcode';
 
 export interface LabelFormat {
@@ -65,8 +67,6 @@ export interface PrintableLabel {
   id: string;
   code: string;
   caption: string;
-  /** MI-D25 — printed under the caption when the caption is not itself the scan identity. */
-  scanLine?: string | null;
 }
 
 /**
@@ -91,6 +91,8 @@ export type PrintSubmitResult =
   | { outcome: 'dispatched'; printerName: string }
   | { outcome: 'browser'; blob: Blob; reason: PrintFallbackReason }
   | { outcome: 'empty' }
+  /** The map changed after the preview was drawn. No label was generated. */
+  | { outcome: 'stale' }
   | { outcome: 'error'; message?: string };
 
 type PrintStatus = 'idle' | 'preparing' | 'browser_ready' | 'qz_dispatched' | 'error';
@@ -102,9 +104,11 @@ interface BarcodeSVGProps {
   value: string;
   widthMm: number;
   heightMm: number;
+  /** Keeps the bars inside a label drawn at its real proportions. */
+  maxHeight?: string;
 }
 
-function BarcodeSVG({ value, widthMm, heightMm }: BarcodeSVGProps) {
+function BarcodeSVG({ value, heightMm, maxHeight }: BarcodeSVGProps) {
   const ref = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
@@ -128,7 +132,8 @@ function BarcodeSVG({ value, widthMm, heightMm }: BarcodeSVGProps) {
   return (
     <svg
       ref={ref}
-      style={{ width: '100%', height: 'auto', display: 'block' }}
+      preserveAspectRatio="xMinYMid meet"
+      style={{ width: '100%', height: 'auto', display: 'block', maxHeight }}
     />
   );
 }
@@ -150,6 +155,11 @@ interface PrintPreviewPanelProps {
    * Absent for product labels: no guard.
    */
   onCheckFormats?: (ids: string[]) => Promise<Record<string, string[]>>;
+  /**
+   * UNIFIED-MAP-01: the spacious composition of the print window. The caller supplies what chooses the labels;
+   * it stands with the formats beside a large preview, above one Print action. Without it the panel is as before.
+   */
+  window?: { selection: ReactNode; phone: boolean };
 }
 
 const REASON_HINT: Record<PrintFallbackReason, string> = {
@@ -158,12 +168,14 @@ const REASON_HINT: Record<PrintFallbackReason, string> = {
   qz_failed: 'The printer did not accept the job, so the labels are ready to print in your browser.',
 };
 
-export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessage, onBatchPrint, onCheckFormats }: PrintPreviewPanelProps) {
+export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessage, onBatchPrint, onCheckFormats, window: printWindow }: PrintPreviewPanelProps) {
   const [formatId, setFormatId] = useState<string>(defaultFormatId);
   const format = formats.find((f) => f.id === formatId) ?? formats[0];
 
   const [status, setStatus] = useState<PrintStatus>('idle');
   const [message, setMessage] = useState<string>('');
+  // Stays while the preview behind it loads the new addresses, until the next attempt.
+  const [stale, setStale] = useState(false);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const pdfUrlRef = useRef<string | null>(null);
   const downloadName = format.paperSize === 'thermal' || format.paperSize === '1x2'
@@ -191,7 +203,8 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
   }, []);
 
   // Selection changed → any prior outcome is stale.
-  const selectionKey = items.map((i) => i.id).join('|');
+  // A location that got another address is another label. A product may get its code by printing, so there only the id counts.
+  const selectionKey = items.map((i) => (onCheckFormats ? `${i.id}=${i.code}` : i.id)).join('|');
   useEffect(() => {
     setStatus('idle');
     setMessage('');
@@ -224,19 +237,23 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
     : [];
 
   const sheetCount = Math.max(1, Math.ceil(items.length / format.labelsPerSheet));
-  const previewSheet = items.slice(0, format.labelsPerSheet);
+  // One sheet is drawn at a time. The narrow panel always shows the first.
+  const [sheet, setSheet] = useState(0);
+  useEffect(() => { setSheet(0); }, [selectionKey, format.id]);
+  const shownSheet = Math.min(sheet, sheetCount - 1);
+  const previewSheet = items.slice(shownSheet * format.labelsPerSheet, (shownSheet + 1) * format.labelsPerSheet);
   const labelPxW = format.labelWidthMm  * MM_TO_PX * 0.6; // 0.6 = preview scale
-  const labelPxH = format.labelHeightMm * MM_TO_PX * 0.6;
 
   async function handlePrint() {
     // Defense-in-depth guard — the button is also disabled when empty.
     if (items.length === 0 || !onBatchPrint || status === 'preparing' || checking || incompatibleHere.length > 0) return;
     setStatus('preparing');
+    setStale(false);
     setMessage('');
     setPdf(null);
     try {
       // Send EVERY selected id — the server PDF paginates across sheets.
-      const result = await onBatchPrint(items.map((i) => i.id), formatId);
+      const result = await onBatchPrint(items.map((i) => i.id), format.id);
       switch (result.outcome) {
         case 'dispatched':
           setStatus('qz_dispatched');
@@ -249,10 +266,14 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
           // Best-effort convenience open — its failure cannot strand the user
           // because the durable Open/Download controls are rendered below.
           try {
-            if (pdfUrlRef.current) window.open(pdfUrlRef.current, '_blank');
+            if (pdfUrlRef.current) globalThis.window.open(pdfUrlRef.current, '_blank');
           } catch { /* ignored — controls remain */ }
           break;
         }
+        case 'stale':
+          setStatus('idle');
+          setStale(true);
+          break;
         case 'empty':
           setStatus('error');
           setMessage('These labels are no longer available. Refresh the barcode list and try again.');
@@ -274,104 +295,28 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
 
   const emptySelection = items.length === 0;
 
-  return (
-    <Box sx={{ width: 260, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-      {/* Header */}
-      <Box>
-        <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 0.5 }}>
-          Print Preview{sheetCount > 1 ? ` — sheet 1 of ${sheetCount}` : ''}
-        </Typography>
-        <Typography sx={{ fontSize: 16, fontWeight: 600, color: 'var(--ink)' }}>
-          {format.label}
-        </Typography>
-      </Box>
-
-      {/* Label sheet preview (first sheet only) */}
-      <Paper
-        variant="outlined"
-        sx={{
-          p: 1.5,
-          borderRadius: 2,
-          bgcolor: 'var(--surface)',
-          display: 'grid',
-          gridTemplateColumns: `repeat(${format.columns}, 1fr)`,
-          gap: '2px',
-          maxHeight: 320,
-          overflowY: 'auto',
-        }}
-        id="lasyncro-print-sheet"
-      >
-        {previewSheet.length === 0 ? (
-          <Box sx={{ gridColumn: `1 / -1`, py: 4, textAlign: 'center' }}>
-            <Typography sx={{ fontSize: 11, color: 'var(--ink-4)' }}>{emptyMessage}</Typography>
-          </Box>
-        ) : (
-          previewSheet.map((item) => (
-            <Box
-              key={item.id}
-              data-testid={`print-label-${item.id}`}
-              className="lsy-label"
-              sx={{
-                width: labelPxW,
-                height: labelPxH,
-                border: '1px solid var(--rule)',
-                borderRadius: 0.5,
-                p: 0.5,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'stretch',
-                justifyContent: 'center',
-                overflow: 'hidden',
-                bgcolor: '#fff',
-              }}
-            >
-              <BarcodeSVG
-                value={item.code}
-                widthMm={format.labelWidthMm}
-                heightMm={format.labelHeightMm}
-              />
-              <Typography data-label-line="address" sx={{ fontSize: 7, fontFamily: 'monospace', color: '#000', mt: 0.25, textAlign: 'left', lineHeight: 1.2, overflowWrap: 'anywhere' }}>
-                {item.caption}
-              </Typography>
-              {item.scanLine && (
-                <Typography data-label-line="scan" sx={{ fontSize: 6, fontFamily: 'monospace', color: '#000', textAlign: 'left', lineHeight: 1.1, overflowWrap: 'anywhere' }}>
-                  {item.scanLine}
-                </Typography>
-              )}
-            </Box>
-          ))
-        )}
-      </Paper>
-
-      {/* Honest label / sheet count */}
-      <Typography sx={{ fontSize: 11, color: 'var(--ink-4)' }}>
-        {items.length} label{items.length !== 1 ? 's' : ''} · {sheetCount} sheet{sheetCount !== 1 ? 's' : ''} · CODE128 · {format.paperSize === 'A4' ? 'A4' : format.paperSize}
-      </Typography>
-
-      <Divider />
-
-      {/* Format selector */}
-      <Box>
+  const formatChoice = (
+    <Box>
         <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 1 }}>
           Format
         </Typography>
-        <RadioGroup value={formatId} onChange={(_, v) => setFormatId(v)}>
+        <RadioGroup aria-label="Format" value={format.id} onChange={(_, v) => setFormatId(v)}>
           {formats.map((f) => (
             <FormControlLabel
               key={f.id}
               value={f.id}
+              // In the print window a format that cannot show every full address is no choice; the notice names those that can.
+              disabled={printWindow != null && (compatFormats?.[f.id]?.length ?? 0) > 0}
               control={<Radio size="small" sx={{ color: 'var(--ink-4)', '&.Mui-checked': { color: 'var(--accent)' }, py: 0.25 }} />}
               label={<Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{f.label}{compatFormats?.[f.id]?.length ? ' · doesn’t fit' : ''}</Typography>}
             />
           ))}
         </RadioGroup>
       </Box>
-
-      <Divider />
-
-      {/* Print CTA */}
-      <Button
-        fullWidth
+  );
+  const printButton = (label: string) => (
+    <Button
+        fullWidth={!printWindow}
         onClick={handlePrint}
         disabled={emptySelection || status === 'preparing' || checking || incompatibleHere.length > 0}
         startIcon={<Printer size={15} />}
@@ -380,23 +325,29 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
           color: 'var(--accent-ink)',
           fontWeight: 600,
           fontSize: 13,
-          py: 1.25,
+          py: printWindow ? 1 : 1.25,
+          px: printWindow ? 3 : undefined,
+          whiteSpace: 'nowrap',
+          flexShrink: 0,
+          minHeight: printWindow?.phone ? 44 : undefined,
           borderRadius: '6px',
           textTransform: 'none',
           '&:hover': { bgcolor: 'var(--accent-hover)' },
           '&.Mui-disabled': { bgcolor: 'var(--rule)', color: 'var(--ink-4)' },
         }}
       >
-        {status === 'preparing' ? 'Preparing…' : checking ? 'Checking labels…' : 'Print sheet'}
+        {status === 'preparing' ? 'Preparing…' : checking ? 'Checking labels…' : label}
       </Button>
-
+  );
+  const notices = (
+    <>
       {incompatibleHere.length > 0 && (
         <Box data-testid="label-format-incompatible" role="alert" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
           <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'flex-start' }}>
             <AlertTriangle size={14} color="var(--critical-ink)" style={{ marginTop: 2, flexShrink: 0 }} />
             <Typography sx={{ fontSize: 12, color: 'var(--critical-ink)' }}>
               {`${incompatibleHere.length} label${incompatibleHere.length === 1 ? '' : 's'} can’t show the full address on ${format.label}: `}
-              {incompatibleHere.slice(0, 5).join(', ')}
+              {incompatibleHere.slice(0, 5).map((id) => (printWindow ? items.find((item) => item.id === id)?.caption ?? id : id)).join(', ')}
               {incompatibleHere.length > 5 ? ` and ${incompatibleHere.length - 5} more` : ''}.
             </Typography>
           </Box>
@@ -456,12 +407,164 @@ export function PrintPreviewPanel({ items, formats, defaultFormatId, emptyMessag
         </Box>
       )}
 
+      {stale && (
+        <Box role="alert" sx={{ display: 'flex', gap: 0.75, alignItems: 'flex-start' }}>
+          <AlertTriangle size={14} color="var(--critical-ink)" style={{ marginTop: 2, flexShrink: 0 }} />
+          <Typography sx={{ fontSize: 12, color: 'var(--critical-ink)' }}>Some locations changed, so no label was generated. Check the preview and try again.</Typography>
+        </Box>
+      )}
+
       {status === 'error' && (
         <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'flex-start' }}>
           <AlertTriangle size={14} color="var(--critical-ink)" style={{ marginTop: 2, flexShrink: 0 }} />
           <Typography sx={{ fontSize: 12, color: 'var(--critical-ink)' }}>{message}</Typography>
         </Box>
       )}
+
+    </>
+  );
+
+  if (printWindow) {
+    const cqw = (mm: number) => `calc(100cqw * ${(mm / (format.columns * format.labelWidthMm)).toFixed(4)})`;
+    const count = `${items.length} label${items.length === 1 ? '' : 's'}`;
+    const pager = sheetCount > 1 && (
+      <Box role="group" aria-label="Sheets" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        <IconButton aria-label="Previous sheet" disabled={shownSheet === 0} onClick={() => setSheet(shownSheet - 1)} sx={{ width: 36, height: 36, color: 'var(--ink-2)' }}><ChevronLeft size={18} /></IconButton>
+        <Typography aria-live="polite" sx={{ fontSize: 12.5, color: 'var(--ink-2)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{`Sheet ${shownSheet + 1} of ${sheetCount}`}</Typography>
+        <IconButton aria-label="Next sheet" disabled={shownSheet === sheetCount - 1} onClick={() => setSheet(shownSheet + 1)} sx={{ width: 36, height: 36, color: 'var(--ink-2)' }}><ChevronRight size={18} /></IconButton>
+      </Box>
+    );
+    const preview = previewSheet.length === 0 ? (
+      <Typography sx={{ py: 6, fontSize: 13, color: 'var(--ink-3)', textAlign: 'center' }}>{emptyMessage}</Typography>
+    ) : (
+      // Labels keep the proportions of the printed ones; the barcode and address come from the same source as the sheet.
+      <Box sx={{ width: '100%', maxWidth: Math.min(720, format.columns * format.labelWidthMm * 3.4), mx: 'auto', containerType: 'inline-size' }}>
+        <Box data-print-sheet sx={{ display: 'grid', gridTemplateColumns: `repeat(${format.columns}, minmax(0, 1fr))`, bgcolor: '#fff', border: '1px solid var(--rule)' }}>
+          {previewSheet.map((item) => (
+            <Box key={item.id} data-testid={`print-label-${item.id}`} sx={{ minWidth: 0, minHeight: cqw(format.labelHeightMm), p: cqw(2.5), boxSizing: 'border-box', outline: '0.5px solid #d9d9d9', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <BarcodeSVG value={item.code} widthMm={format.labelWidthMm} heightMm={format.labelHeightMm} maxHeight={cqw(format.labelHeightMm * 0.6)} />
+              <Typography data-label-line="address" sx={{ fontSize: `max(8px, ${cqw(3)})`, fontFamily: 'monospace', color: '#000', mt: 0.25, lineHeight: 1.2, overflowWrap: 'anywhere' }}>{item.caption}</Typography>
+            </Box>
+          ))}
+        </Box>
+      </Box>
+    );
+    return (
+      <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: printWindow.phone ? 'column' : 'row', overflowY: printWindow.phone ? 'auto' : 'hidden' }}>
+          <Box sx={{ width: printWindow.phone ? '100%' : 320, boxSizing: 'border-box', flexShrink: 0, p: 2.25, display: 'flex', flexDirection: 'column', gap: 2, overflowY: printWindow.phone ? 'visible' : 'auto', borderRight: printWindow.phone ? 0 : '0.5px solid var(--rule)' }}>
+            {printWindow.selection}
+            {formatChoice}
+          </Box>
+          {printWindow.phone ? (
+            <Box component="details" sx={{ mx: 2.25, mb: 2.25, flexShrink: 0, '& > summary': { minHeight: 44, boxSizing: 'border-box', py: 1.5, fontSize: 13, fontWeight: 600, color: 'var(--accent-text)', cursor: 'pointer' } }}>
+              <summary>Preview</summary>
+              {pager}
+              {preview}
+            </Box>
+          ) : (
+            <Box role="region" aria-label="Preview" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', bgcolor: 'var(--bg)' }}>
+              <Box sx={{ minHeight: 44, px: 2.25, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexShrink: 0 }}>
+                <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>Preview</Typography>
+                {pager}
+              </Box>
+              <Box tabIndex={0} role="group" aria-label="Sheet preview" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', p: 2.25, pt: 0.5 }}>{preview}</Box>
+            </Box>
+          )}
+        </Box>
+        <Box sx={{ p: '12px 18px', borderTop: '0.5px solid var(--rule)', flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+          {notices}
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+            <Typography role="status" aria-label="Labels to print" sx={{ minWidth: 0, fontSize: 12.5, color: 'var(--ink-2)' }}>
+              {`${count} · ${items.length === 0 ? 0 : sheetCount} sheet${items.length > 0 && sheetCount === 1 ? '' : 's'} · ${format.label}`}
+            </Typography>
+            {printButton(items.length === 0 ? 'Print labels' : `Print ${count}`)}
+          </Box>
+        </Box>
+      </Box>
+    );
+  }
+
+  return (
+    <Box sx={{ width: 260, maxWidth: '100%', flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      {/* Header */}
+      <Box>
+        <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 0.5 }}>
+          Print Preview{sheetCount > 1 ? ` — sheet 1 of ${sheetCount}` : ''}
+        </Typography>
+        <Typography sx={{ fontSize: 16, fontWeight: 600, color: 'var(--ink)' }}>
+          {format.label}
+        </Typography>
+      </Box>
+
+      {/* Label sheet preview (first sheet only) */}
+      <Paper
+        variant="outlined"
+        sx={{
+          p: 1.5,
+          borderRadius: 2,
+          bgcolor: 'var(--surface)',
+          display: 'grid',
+          gridTemplateColumns: `repeat(${format.columns}, minmax(0, 1fr))`,
+          gap: '2px',
+          maxHeight: 320,
+          overflowY: 'auto',
+        }}
+        id="lasyncro-print-sheet"
+      >
+        {previewSheet.length === 0 ? (
+          <Box sx={{ gridColumn: `1 / -1`, py: 4, textAlign: 'center' }}>
+            <Typography sx={{ fontSize: 11, color: 'var(--ink-4)' }}>{emptyMessage}</Typography>
+          </Box>
+        ) : (
+          previewSheet.map((item) => (
+            <Box
+              key={item.id}
+              data-testid={`print-label-${item.id}`}
+              className="lsy-label"
+              sx={{
+                // The whole sheet fits the panel; a long address makes its label higher instead of being cut.
+                width: '100%',
+                maxWidth: labelPxW,
+                aspectRatio: `${format.labelWidthMm} / ${format.labelHeightMm}`,
+                boxSizing: 'border-box',
+                border: '1px solid var(--rule)',
+                borderRadius: 0.5,
+                p: 0.5,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'stretch',
+                justifyContent: 'center',
+                bgcolor: '#fff',
+              }}
+            >
+              <BarcodeSVG
+                value={item.code}
+                widthMm={format.labelWidthMm}
+                heightMm={format.labelHeightMm}
+              />
+              <Typography data-label-line="address" sx={{ fontSize: 7, fontFamily: 'monospace', color: '#000', mt: 0.25, textAlign: 'left', lineHeight: 1.2, overflowWrap: 'anywhere' }}>
+                {item.caption}
+              </Typography>
+            </Box>
+          ))
+        )}
+      </Paper>
+
+      {/* Honest label / sheet count */}
+      <Typography sx={{ fontSize: 11, color: 'var(--ink-4)' }}>
+        {items.length} label{items.length !== 1 ? 's' : ''} · {sheetCount} sheet{sheetCount !== 1 ? 's' : ''} · CODE128 · {format.paperSize === 'A4' ? 'A4' : format.paperSize}
+      </Typography>
+
+      <Divider />
+
+      {formatChoice}
+
+      <Divider />
+
+      {printButton('Print sheet')}
+
+      {notices}
 
       {/* Reviewer guidance — QZ is optional (SHOP-REVIEW-BARCODE-PRINT-05 §13) */}
       <Typography sx={{ fontSize: 10.5, color: 'var(--ink-4)', lineHeight: 1.4 }}>

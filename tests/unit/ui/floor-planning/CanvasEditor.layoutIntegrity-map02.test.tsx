@@ -59,7 +59,6 @@ describe('05.7 layout health reports real overlaps', () => {
   it.each<[string, WarehouseZone[]]>([
     ['0.051 m in both directions', [a, at(2.949, 2.949)]],
     ['a location inside another', [a, at(1.5, 1.5, { width: 1, depth: 1 })]],
-    ['an inactive location', [a, at(2, 1, { active: false })]],
     ['a location without a saved size (1 x 0.8 m)', [a, at(0.1, 1, { width: null, depth: null })]],
     ['two aisles', [zone('A-01', { type: 'lane' }), at(2, 1, { type: 'lane' })]],
   ])('reports %s once, and never "All good"', (_name, zones) => {
@@ -70,6 +69,8 @@ describe('05.7 layout health reports real overlaps', () => {
 
   it.each<[string, WarehouseZone[]]>([
     ['touching edges', [a, at(3)]],
+    // CA-12 supersedes "an inactive location takes space".
+    ['an inactive location', [a, at(2, 1, { active: false })]],
     ['exactly 0.05 m', [a, at(2.95, 2.95)]],
     ['0.049 m', [a, at(2.951, 2.951)]],
     ['a deep overlap in one direction only', [a, at(1.5, 3)]],

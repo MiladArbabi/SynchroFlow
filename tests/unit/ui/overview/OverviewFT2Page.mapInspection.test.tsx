@@ -1,7 +1,13 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import OverviewPageFT2, { overviewLocationPulseTitle } from 'pages/ft2-pages/OverviewFT2Page';
+
+// UNIFIED-MAP-01: the facts of a selected location stand in the inspector beside the map; the real one is rendered.
+jest.mock('jsbarcode', () => jest.fn());
+jest.mock('pages/floor-planning/useBinLog', () => ({ useBinLog: () => ({ data: undefined }) }));
+jest.mock('pages/floor-planning/useBinStats', () => ({ useBinStats: () => ({ data: undefined }) }));
+jest.mock('pages/floor-planning/useLabelPrinting', () => ({ useLabelPrinting: () => ({ printLocation: jest.fn(), printLocations: jest.fn(), checkFormats: jest.fn() }) }));
 
 let mockRealCanvas = false;
 const mockUseSearchParams = jest.fn();
@@ -14,7 +20,7 @@ const mockNavigate = jest.fn();
 const mockExportDrawer = jest.fn((_props: Record<string, unknown>) => null);
 const mockUseMorningBriefSnapshot = jest.fn();
 const mockOverviewModuleFT2 = jest.fn((props: Record<string, unknown>) => (
-  <div>{props.mapContent as React.ReactNode}</div>
+  <div>{props.mapContent as React.ReactNode}{props.contextPanel as React.ReactNode}</div>
 ));
 
 let mockFloorZones: unknown[] = [];
@@ -36,6 +42,7 @@ let mockLiveActivityData: unknown = {
 
 // GH-1179: preserve this operational page fixture's mature onboarding state.
 // UX-C15 harness: the map product-inspection seam is inert here.
+jest.mock('pages/wms/useRecoverableShortages', () => ({ useRecoverableShortages: () => ({ data: undefined, failed: false }) }));
 jest.mock('pages/wms/useLocationCountWork', () => ({ useLocationCountWork: () => ({}) }));
 jest.mock('components/OpsConsole/useMapProductInspection', () => ({
   useMapProductInspection: () => ({ inspectVariant: jest.fn(), thumbnails: {}, modal: null }),
@@ -54,6 +61,9 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
+  MetricGrid: require('../../../../modules/shared/src/ui/MetricGrid').MetricGrid,
   ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   IsometricCanvas: (props: Record<string, unknown>) => {
@@ -252,8 +262,10 @@ describe('overviewLocationPulseTitle', () => {
   });
 });
 
+const inspector = (code: string) => screen.findByRole('complementary', { name: `Location ${code}` });
+
 describe('Overview map inspection', () => {
-  it('wires physical selection state and Problem Center pinned action without rendering a split panel', () => {
+  it('wires physical selection state and the Problem Center action into the inspector beside the map', async () => {
     renderMapContent();
     const props = latestCanvasProps();
     act(() => {
@@ -262,9 +274,9 @@ describe('Overview map inspection', () => {
 
     const nextProps = latestCanvasProps();
     expect(nextProps.selectedLocationCode).toBe('A-1');
-    expect(nextProps.selectedStationId).toBeNull();
-    expect(nextProps.pinnedAction).toMatchObject({ label: 'Open Problem Center →' });
-    expect(screen.queryByTestId('overview-map-inspection')).not.toBeInTheDocument();
+    expect(nextProps.selectedStationId).toBeUndefined();
+    expect(nextProps.pinnedAction).toBeUndefined();
+    expect(within(await inspector('A-1')).getByRole('button', { name: 'Open Problem Center →' })).toBeInTheDocument();
   });
 
   it('deselection clears selected props and selecting another zone replaces them', () => {
@@ -284,22 +296,23 @@ describe('Overview map inspection', () => {
       (props.onSelect as (locationCode: string | null) => void)(null);
     });
     expect(latestCanvasProps().selectedLocationCode).toBeNull();
-    expect(latestCanvasProps().pinnedAction).toBeNull();
+    expect(latestCanvasProps().pinnedAction).toBeUndefined();
   });
 
-  it('physical problem CTA navigates exactly to /problem-center and click selection itself does not navigate', () => {
+  it('physical problem CTA navigates exactly to /problem-center and click selection itself does not navigate', async () => {
     renderMapContent();
     const props = latestCanvasProps();
     act(() => {
       (props.onSelect as (locationCode: string | null) => void)('A-1');
     });
 
+    const action = within(await inspector('A-1')).getByRole('button', { name: 'Open Problem Center →' });
     expect(mockNavigate).not.toHaveBeenCalled();
-    (latestCanvasProps().pinnedAction as { onClick: () => void }).onClick();
+    fireEvent.click(action);
     expect(mockNavigate).toHaveBeenCalledWith('/warehouse/problem-center');
   });
 
-  it('physical location without problems has no fabricated workflow CTA', () => {
+  it('physical location without problems has no fabricated workflow CTA', async () => {
     mockProblemTasks = [];
     renderMapContent();
     const props = latestCanvasProps();
@@ -308,21 +321,24 @@ describe('Overview map inspection', () => {
     });
 
     expect(latestCanvasProps().selectedLocationCode).toBe('B-1');
-    // MAP-01 F04: it leads to the record of the location, never to work that does not exist.
-    expect(latestCanvasProps().pinnedAction).toMatchObject({ label: 'Open in Floor Planning →' });
+    const panel = await inspector('B-1');
+    expect(within(panel).queryByRole('group', { name: 'Work at this location' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: /→/ })).toBeNull();
   });
 
-  it.each(['blocked', 'pool'])('%s station click opens inspection and order-flow CTA without immediate navigation', (stationId) => {
+  // MAP-05 P3: each station leads to the population it counts.
+  it.each([
+    ['blocked', 'Open order flow →', '/orders/flow?lane=blocked'],
+    ['pool', 'Open order flow →', '/orders/flow?lane=pool'],
+    ['staged', 'Open outbound →', '/orders/outbound?state=ready_to_dispatch&period=all'],
+    ['shipped', 'Open outbound →', '/orders/outbound?state=all&period=today'],
+  ])('%s chip opens its list and its destination CTA without immediate navigation', (stationId, label, route) => {
     renderMapContent();
-    const props = latestCanvasProps();
-    act(() => {
-      (props.onStationSelect as (stationId: string | null) => void)(stationId);
-    });
+    fireEvent.click(document.querySelector(`[data-live-map-footer] [data-map-notice="${stationId}"]`)!);
 
     expect(mockNavigate).not.toHaveBeenCalled();
-    expect(latestCanvasProps().pinnedAction).toMatchObject({ label: 'Open order flow →' });
-    (latestCanvasProps().pinnedAction as { onClick: () => void }).onClick();
-    expect(mockNavigate).toHaveBeenCalledWith('/orders/flow');
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(mockNavigate).toHaveBeenCalledWith(route);
   });
 
   it('close clears inspection state', () => {
@@ -348,12 +364,12 @@ describe('CROSS-SCREEN-UX-01: Overview live state', () => {
     const shortcuts = screen.getAllByRole('button', { name: 'Edit floor map →' });
     expect(shortcuts).toHaveLength(1);
     fireEvent.click(shortcuts[0]);
-    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/floor-planning?tab=setup&view=canvas');
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/floor-planning?tab=setup&view=canvas&from=overview');
     expect(screen.queryByText('Open floor →')).toBeNull();
   });
 });
 
-it('S1 renders nested positions through the actual Overview page while preserving stations, the problem outline and Problem Center action', () => {
+it('S1 renders nested positions through the actual Overview page while preserving stage chips, the problem outline and Problem Center action', async () => {
   mockRealCanvas = true;
   mockFloorZones = [...mockFloorZones,
     { ...bin('NESTED-NULL'), parent_location_code: 'A-1', position_x: null, position_y: null },
@@ -365,14 +381,14 @@ it('S1 renders nested positions through the actual Overview page while preservin
   expect(document.querySelector('[data-location-code="INDEPENDENT"]')!).toBeInTheDocument();
   expect(screen.getByText('1 location not placed on the floor')).toBeVisible();
   expect(latestCanvasProps().occupancyPresentation).toBe('neutral');
-  expect((latestCanvasProps().stations as unknown[]).length).toBeGreaterThan(0);
+  expect(latestCanvasProps().stations).toBeUndefined();
   // VISUAL-SEMANTICS-01: the outline and the description of the location say it; no badge floats above it.
   expect(document.querySelector('[data-work="A-1"]')).toHaveAttribute('data-work-state', 'attention');
   expect(screen.getByRole('button', { name: 'Inspect location A-1' })).toHaveAttribute('aria-description', expect.stringMatching(/Needs attention$/));
   expect(screen.queryByRole('img', { name: /at A-1$/ })).toBeNull();
   fireEvent.keyDown(screen.getByRole('button', { name: 'Inspect location A-1' }), { key: 'Enter' });
   expect(latestCanvasProps().selectedLocationCode).toBe('A-1');
-  fireEvent.click(screen.getByRole('button', { name: 'Open Problem Center →' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Problem Center →' }));
   expect(mockNavigate).toHaveBeenCalledWith('/warehouse/problem-center');
 });
 
@@ -391,8 +407,8 @@ describe('S5 problem record reconciliation', () => {
     expect(props.problemTaskTotal).toBe(3);
     expect(screen.getByText('3 open problems · 1 on map · 1 elsewhere · 1 location unknown')).toBeVisible();
     // VC20: one card per location. It says what is known of the stock, and names the problem beside it.
-    expect(props.locationPulseByCode['A-1'].rows).toEqual([{ label: 'Stock', value: 'Unknown' }, { label: 'Problem', value: '1 open issue', besideTable: true, tone: 'critical' }]);
-    expect(props.pinnedAction).toBeNull();
+    expect(props.locationPulseByCode['A-1'].rows).toEqual([{ label: 'Stock', value: 'Unavailable' }, { label: 'Problem', value: '1 open issue', besideTable: true, tone: 'critical' }]);
+    expect(props.pinnedAction).toBeUndefined();
   });
 });
 

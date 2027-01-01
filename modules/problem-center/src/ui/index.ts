@@ -5,4 +5,6 @@ export type { PackCycle, PackCycleLine, PackCycleRegistration, PackCycleDetailPa
 export { ActionButton, lineName, packOrderRef, PACK_PROBLEM_LABEL } from './pages/ProblemCenterModuleFT2.js';
 // SF-SHIP-S6 — shipping exceptions are queue items of the same canonical queue.
 export type { ShippingProblem } from './pages/ProblemCenterModuleFT2.js';
+// D4-C — Ops Console counts cases with the queue's own builder.
+export { buildQueue } from './pages/problemCenterModel.js';
 export { default } from './ModuleEntry.js';

@@ -32,10 +32,12 @@ it('renders the matches once, stacked, on the pinned card', () => {
   expect(items.map((b) => b.textContent)).toEqual([
     expect.stringContaining('Blue Mug'), expect.stringContaining('Blue Mug'),
   ]);
-  expect(items[0]).toHaveTextContent('Large · SKU MUG-L');
-  expect(items[0]).toHaveTextContent('5 on hand · 5 available');
+  // The discrepancy comes first.
+  expect(items[0]).toHaveTextContent('Small · SKU MUG-S');
+  expect(items[0]).toHaveAttribute('data-tone', 'critical');
+  expect(items[1]).toHaveTextContent('Large · SKU MUG-L');
+  expect(items[1]).toHaveTextContent('5 on hand · 5 available');
   expect(list.querySelector('img')).toBeNull();
-  expect(items[1]).toHaveAttribute('data-tone', 'critical');
   expect(screen.getAllByRole('list', { name: 'Matching products' })).toHaveLength(1);
 });
 

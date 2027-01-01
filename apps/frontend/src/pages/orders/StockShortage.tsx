@@ -7,6 +7,7 @@ import { Alert, Autocomplete, Box, Button, TextField, Typography } from '@mui/ma
 import type { InventoryAssistItem, StockMainStep } from './useOrderDetail';
 import { countRefusal, type CountRefusal } from './countRefusalCopy';
 import { needsDeliveryCheck, onTheWayLine } from './stockDeliveryCopy';
+import { PulseActionRow, type PulseState } from '@lasyncro/shared/ui';
 import { createRecountTask, type CreateRecountTaskInput } from '../wms/recountSetupApi';
 
 export type StockItem = InventoryAssistItem & Required<Pick<InventoryAssistItem, 'supply' | 'nextStep'>>;
@@ -56,6 +57,9 @@ export function stockLines({ supply, nextStep }: StockFacts): string[] {
   ].filter((line): line is string => typeof line === 'string');
 }
 
+/** An item the opening count has not reached is unknown, never 0. */
+export const NOT_COUNTED = 'Not counted yet';
+
 export const belowZeroLines = ({ supply }: StockFacts): string[] =>
   supply.belowZero.map((b) => `Below zero: ${b.quantity} in ${b.locationCode}`);
 
@@ -84,9 +88,9 @@ export function StockFigures({ item, onOpenItem, focusName = false }: {
       </Typography>
       <Typography sx={{ fontSize: 11.5, color: 'var(--ink-2)' }}>
         This order needs <span data-testid={`inv-assist-need-${variantId}`}>{item.blockerEvidence.orderRemainingQty}</span>
-        {' · '}Available <span data-testid={`inv-assist-available-${variantId}`}>{supply.available}</span>
+        {' · '}Available <span data-testid={`inv-assist-available-${variantId}`}>{supply.uncounted ? NOT_COUNTED : supply.available}</span>
         {' · '}Needed by all waiting orders {supply.needed}
-        {' · '}Short <span data-testid={`inv-assist-short-${variantId}`}>{supply.short}</span>
+        {!supply.uncounted && <>{' · '}Short <span data-testid={`inv-assist-short-${variantId}`}>{supply.short}</span></>}
       </Typography>
       {lines.map((line) => (
         <Typography key={line} sx={{ fontSize: 11.5, color: 'var(--ink-3)' }}>{line}</Typography>
@@ -162,6 +166,7 @@ export function StockActions({ item, onClose, onOpenItem, countBins, onRefused, 
       case 'open_count': return { label: 'Open count', run: () => go(`/warehouse/operations?countTaskId=${encodeURIComponent(step.countTaskId)}`) };
       case 'review_count': return { label: 'Review count', run: () => go(`/warehouse/operations?reviewCountId=${encodeURIComponent(step.countTaskId)}`) };
       case 'count': return { label: counting ? 'Starting count…' : 'Count', run: () => void startCount({ scope: 'variant_set', variant_ids: [variantId] }) };
+      case 'opening_count': return { label: 'Count', run: () => go('/warehouse/operations') };
       case 'count_in_bin':
         if (countBins) return { label: 'Count bin', run: () => setChoosingBin(true) };
         return onOpenItem ? { label: 'Count bin', run: () => onOpenItem(variantId) } : null;
@@ -175,14 +180,24 @@ export function StockActions({ item, onClose, onOpenItem, countBins, onRefused, 
   const order = part !== 'record' && part !== 'row' && !hideOrder ? nextStep.order : null;
   if (!main && !record && !order) return null;
 
+  // UX-COMPLIANCE-01: an action inside a table row is the shared action row. Its
+  // icon says only what the server said: short or running out, or a count warning.
+  const row = part === 'row' ? main ?? record : null;
+  const state: PulseState = counting ? 'loading'
+    : (!supply.uncounted && supply.short > 0) || item.forecast?.urgency === 'critical' ? 'critical'
+    : item.forecast?.urgency === 'soon' || (!main && stockRecord?.warning) ? 'attention' : 'action';
+
   return (
     <Box role="group" aria-label={stockItemName(item)} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
       {part === 'all' && <Typography sx={{ fontSize: 11.5, fontWeight: 500, color: 'var(--ink-2)' }}>{stockItemName(item)}</Typography>}
-      {main && <Button variant="contained" disabled={counting} onClick={main.run} sx={mainSx}>{main.label}</Button>}
-      {order && <Button variant="outlined" onClick={() => openOrder(order.quantity)} sx={secondSx}>Order {order.quantity}</Button>}
-      {record && !choosingBin && <Button variant={stockRecord?.warning ? 'outlined' : 'text'} color={stockRecord?.warning ? 'warning' : 'inherit'}
+      {row && <Box sx={{ flex: 1, minWidth: 0, maxWidth: 240, '& > [data-pulse-state]': { mt: 0 }, '& > button': { '@media (pointer: coarse)': { minHeight: 44 } } }}>
+        <PulseActionRow state={state} label={row.label} onClick={row.run} />
+      </Box>}
+      {part !== 'row' && main && <Button variant="contained" disabled={counting} onClick={main.run} sx={mainSx}>{main.label}</Button>}
+      {order && <Button variant="outlined" onClick={() => openOrder(order.quantity)} sx={secondSx}>{order.quantity ? `Order ${order.quantity}` : 'Order'}</Button>}
+      {part !== 'row' && record && !choosingBin && <Button variant={stockRecord?.warning ? 'outlined' : 'text'} color={stockRecord?.warning ? 'warning' : 'inherit'}
         disabled={counting} onClick={record.run} sx={{ ...touchSx, textTransform: 'none' }}>{record.label}</Button>}
-      {main && Boolean(nextStep.stillShort) && nextStep.main?.type !== 'order' && (
+      {part !== 'row' && main && Boolean(nextStep.stillShort) && nextStep.main?.type !== 'order' && (
         <Typography sx={{ fontSize: 11.5, color: 'var(--ink-3)' }}>Still short {nextStep.stillShort}</Typography>
       )}
       {record && choosingBin && countBins && (

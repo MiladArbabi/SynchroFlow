@@ -33,3 +33,13 @@ it('uses the operational shell and keeps Exit disabled during a line write', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Leave return intake' }));
   expect(exit).toHaveBeenCalledTimes(1);
 });
+
+it('says why a line was refused', async () => {
+  const line = { lasyncro_refund_line_item_id: 'l1', refunded_quantity: 1, quantity_received: null, item_condition: null, processed_at: null, variant_title: 'M', sku: 'S' };
+  render(<ReturnSessionPage returnJobId="job-1" onFetchReturnJob={jest.fn().mockResolvedValue({ ...job, lines: [line] })}
+    onAddReturnLine={jest.fn()} onProcessReturnLine={jest.fn().mockRejectedValue(new Error('This line was already received'))}
+    onCompleteReturnJob={jest.fn()} onComplete={jest.fn()} onExit={jest.fn()} />);
+  fireEvent.click(await screen.findByText(/^resellable$/i));
+  fireEvent.click(screen.getByRole('button', { name: 'Save line' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('This line was already received');
+});

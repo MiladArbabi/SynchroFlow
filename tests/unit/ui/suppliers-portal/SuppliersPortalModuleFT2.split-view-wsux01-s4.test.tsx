@@ -654,7 +654,7 @@ describe('WS-UX-01 S4 polish-008/009 — list filters, sort and Open/Closed', ()
   const OTHER = po('po-110', { status: 'shipped', supplier_name: 'Other Supply', receive_job_id: 'job-o', receive_status: 'pending', receive_assigned_operator_id: SAM, receive_assigned_operator_name: 'Sam Rivera' });
   const RUNNING = po('po-111', { status: 'partially_received', supplier_name: 'Running Supply', receive_job_id: 'job-r', receive_status: 'in_progress', receive_assigned_operator_id: SAM, receive_assigned_operator_name: 'Sam Rivera' });
   const CANCELLED = po('po-112', { status: 'cancelled', supplier_name: 'Gone Supply' });
-  const search = () => screen.getByRole('textbox', { name: /search po or supplier/i });
+  const search = () => screen.getByRole('searchbox', { name: /search po or supplier/i });
   const pick = (menu: 'Filters' | 'Sort', option: RegExp | string) => {
     fireEvent.click(menu === 'Filters' ? screen.getByRole('button', { name: /^filters/i }) : screen.getByRole('button', { name: /^sort:/i }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: option }));
@@ -961,7 +961,7 @@ describe('WS-UX-01 S4 correct-011 — conditional product-line inspection', () =
   it.each([1, 5])('a %i-line PO keeps the plain list with no inspection toolbar', async (count) => {
     renderAt(`/?po=${ARRIVED.id}`, buildProps(ALL, { onFetchLineItems: jest.fn().mockResolvedValue(lines(count)) }));
     await within(detail(ARRIVED.id)).findByText('Product A');
-    expect(screen.queryByRole('textbox', { name: /search product or sku/i })).toBeNull();
+    expect(screen.queryByRole('searchbox', { name: /search product or sku/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /^sort lines/i })).toBeNull();
   });
 
@@ -972,11 +972,11 @@ describe('WS-UX-01 S4 correct-011 — conditional product-line inspection', () =
     const box = await within(detail(PARTIAL.id)).findByRole('search', { name: /filter product lines/i });
     expect(productNames()).toHaveLength(15);
 
-    fireEvent.change(within(box).getByRole('textbox', { name: /search product or sku/i }), { target: { value: 'sku-1' } });
+    fireEvent.change(within(box).getByRole('searchbox', { name: /search product or sku/i }), { target: { value: 'sku-1' } });
     expect(productNames()).toEqual(['Product J', 'Product K', 'Product L', 'Product M', 'Product N', 'Product O']);
     expect(within(box).getByRole('status')).toHaveTextContent('6 of 15 lines');
 
-    fireEvent.change(within(box).getByRole('textbox', { name: /search product or sku/i }), { target: { value: '' } });
+    fireEvent.change(within(box).getByRole('searchbox', { name: /search product or sku/i }), { target: { value: '' } });
     fireEvent.click(within(box).getByRole('button', { name: /^show:/i }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Fully received' }));
     expect(productNames()).toEqual(['Product A', 'Product B', 'Product C', 'Product D']);
@@ -985,7 +985,7 @@ describe('WS-UX-01 S4 correct-011 — conditional product-line inspection', () =
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Ordered quantity' }));
     expect(productNames()).toEqual(['Product D', 'Product C', 'Product B', 'Product A']);
 
-    fireEvent.change(within(box).getByRole('textbox', { name: /search product or sku/i }), { target: { value: 'zzz' } });
+    fireEvent.change(within(box).getByRole('searchbox', { name: /search product or sku/i }), { target: { value: 'zzz' } });
     expect(within(detail(PARTIAL.id)).getByText(/no product lines match/i)).toBeInTheDocument();
     fireEvent.click(within(detail(PARTIAL.id)).getByRole('button', { name: 'Show all lines' }));
     expect(productNames()).toHaveLength(15);

@@ -229,7 +229,8 @@ describe('03.4 align and distribute', () => {
     open(three(), codes.slice(0, 2));
     expect(panel().getByRole('button', { name: 'Align left' })).toBeEnabled();
     const distribute = panel().queryByRole('button', { name: 'Distribute horizontally' });
-    if (distribute) expect(distribute).toBeDisabled();
+    // MAP-05 P2-3b and 03.4e: unavailable, but reachable, so that focus and press can explain it.
+    expect(distribute).toHaveAttribute('aria-disabled', 'true');
   });
 });
 

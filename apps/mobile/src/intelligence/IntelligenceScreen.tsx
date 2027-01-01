@@ -13,7 +13,7 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Screen, AppHeader } from '../ui';
 import { colors, font, spacing, radius } from '../theme';
 import { apiClient } from '@lasyncro/mobile-core';
-import { Segment, SEGMENTS, CashFlowData, DemandData, SkuMargin, ReturnCorrelation } from './types';
+import { Segment, SEGMENTS, CashFlowData, DemandData, SkuMargin, ReturnCorrelation, SupplierReturns } from './types';
 import { CashFlowView, DemandView, FinancesView, ReturnsView } from './views';
 
 // ─── Main Screen ─────────────────────────────────────────────────────────────
@@ -36,6 +36,7 @@ export default function IntelligenceScreen() {
   const [financesError, setFinancesError] = useState<string | null>(null);
 
   const [returns, setReturns] = useState<ReturnCorrelation[]>([]);
+  const [supplierReturns, setSupplierReturns] = useState<SupplierReturns[]>([]);
   const [returnsLoading, setReturnsLoading] = useState(false);
   const [returnsError, setReturnsError] = useState<string | null>(null);
 
@@ -65,7 +66,7 @@ export default function IntelligenceScreen() {
 
   const loadReturns = useCallback(async () => {
     setReturnsLoading(true); setReturnsError(null);
-    try { const { data } = await apiClient.get('/api/v1/modules/returns/correlation'); setReturns(data.data ?? []); }
+    try { const { data } = await apiClient.get('/api/v1/modules/returns/correlation'); setReturns(data.data ?? []); setSupplierReturns(data.suppliers ?? []); }
     catch { setReturnsError('Failed to load returns data.'); }
     finally { setReturnsLoading(false); }
   }, []);
@@ -130,7 +131,7 @@ export default function IntelligenceScreen() {
           <FinancesView data={finances} loading={financesLoading} error={financesError} onRetry={loadFinances} />
         )}
         {activeSegment === 'returns' && (
-          <ReturnsView data={returns} loading={returnsLoading} error={returnsError} onRetry={loadReturns} />
+          <ReturnsView data={returns} supplierTotals={supplierReturns} loading={returnsLoading} error={returnsError} onRetry={loadReturns} />
         )}
       </ScrollView>
     </Screen>

@@ -150,6 +150,14 @@ Recorded at SF-SHIP-S6-CLOSURE-001. A2 adds no milestone and no new scope; it on
 - **Carrier-provided ETAs — deferred.** S6 derives delivery-deadline exceptions from `order_delivery_commitments` only. Carrier-supplied ETAs are not ingested, stored or displayed, and no screen may present an estimated delivery date as carrier truth.
 - **Problem Center detail compactness and remaining layout refinements — deferred to S8.** Shipping exceptions are queue items of the one canonical Problem Center queue as of S6. The remaining presentation work — detail-panel compactness and the outstanding layout refinements — belongs to S8 "Unified UX", alongside the already-binding S8 requirements (Problem Center filter unification, exact Outbound styling reuse, symmetrical geometry and a scroll-free desktop layout).
 
+### Amendment A3 — manual handover of a cancelled order (owner-ratified 2026-12-29)
+
+- Commercial order status is authoritative for cancellation, independently of warehouse and shipment status.
+- A cancelled order awaiting handover is shown clearly, and a bulk handover that includes one warns before it is confirmed.
+- A physical departure is never blocked from being recorded, and a departure that happened after cancellation is preserved.
+- Carrier events, the manual fallback, permissions, inventory movements and Shopify writeback safeguards are unchanged.
+- Dispatch protection, parcel adjustment and map guidance belong to GH-1403 and are not part of this clarification. Its scope clarification of 2026-12-29 rules out a blanket dispatch veto; removing or adjusting a parcel stays the merchant's responsibility.
+
 ## 3. Source baseline and reusable evidence
 
 Source-backed workshop findings at the named SHA (not new tests or runtime certification):

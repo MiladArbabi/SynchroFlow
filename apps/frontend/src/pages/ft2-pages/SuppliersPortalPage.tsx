@@ -1,5 +1,5 @@
 // apps/frontend/src/pages/ft2-pages/SuppliersPortalPage.tsx
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Route, Routes, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Box } from '@mui/material';
@@ -33,6 +33,7 @@ type ExistingReceiveJob = {
   started_at: string | null;
 };
 import { useSuppliersPortal } from '../suppliers-portal/useSuppliersPortal';
+import { useSupplierPerformance } from '../suppliers-portal/useSupplierPerformance';
 import { VariantDetailModalHost } from './VariantDetailModalHost';
 import { isAxiosError } from 'axios';
 import { axiosInstance } from 'api/axiosConfig';
@@ -364,11 +365,11 @@ const handleDeletePreference = useCallback(async (id: string): Promise<void> => 
     onDeleteReorderRequest: handleDeleteReorderRequest,
     onConvertReorderRequests: handleConvertReorderRequests,
   };
-  const purchasing = (view: 'pos' | 'suppliers') => {
-    const basic = <SuppliersPortalModuleFT2 view={view} {...sharedProps} />;
+  const purchasing = (view: 'pos' | 'suppliers', performance?: ReturnType<typeof useSupplierPerformance>) => {
+    const basic = <SuppliersPortalModuleFT2 view={view} {...sharedProps} {...performance} />;
     return canManageReceiveAssignment ? (
       <CommercialGate capabilityId="purchasing.sourcing" fallback={basic}>
-        <SuppliersPortalModuleFT2 view={view} {...sharedProps} {...planning} />
+        <SuppliersPortalModuleFT2 view={view} {...sharedProps} {...performance} {...planning} />
       </CommercialGate>
     ) : basic;
   };
@@ -384,12 +385,17 @@ const handleDeletePreference = useCallback(async (id: string): Promise<void> => 
       <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       <Routes>
         <Route path="/" element={<>{purchasing('pos')}<ClearCreatePoRequest onMounted={clearCreatePoRequest} /></>} />
-        <Route path="/suppliers" element={purchasing('suppliers')} />
+        <Route path="/suppliers" element={<WithSupplierPerformance render={(performance) => purchasing('suppliers', performance)} />} />
       </Routes>
       </Box>
       <VariantDetailModalHost variantId={openItemId} onClose={() => setOpenItemId(null)} />
     </CommercialGate>
   );
+}
+
+/** Release D, D3 — return data is read on the Suppliers view only. */
+function WithSupplierPerformance({ render }: { render: (performance: ReturnType<typeof useSupplierPerformance>) => ReactNode }) {
+  return <>{render(useSupplierPerformance())}</>;
 }
 
 /** Runs after the purchase order view beside it has read the request. */

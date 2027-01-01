@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Typography } from '@mui/material';
 import { ArrowDownToLine, Boxes, ClipboardCheck, ListChecks, PackageCheck, Truck, type LucideIcon } from 'lucide-react';
+import { CARD_RADIUS } from '@lasyncro/shared/ui/pageFrame';
 
 export type WorkspaceStage = 'receive' | 'stow' | 'count' | 'pick' | 'pack' | 'ship';
 export type WorkspaceColumn = 'attention' | 'progress' | 'ready';
@@ -191,7 +192,7 @@ function WorkColumn({ label, dot, empty, items, unavailable, fits }: {
       data-surface="canvas"
       sx={{
         display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, position: 'relative',
-        border: '1px solid var(--rule)', borderRadius: '12px', bgcolor: 'var(--bg)', p: 1.5,
+        border: '1px solid var(--rule)', borderRadius: CARD_RADIUS, bgcolor: 'var(--bg)', p: 1.5,
       }}
     >
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.25, flexShrink: 0 }}>
@@ -244,8 +245,7 @@ function WorkColumn({ label, dot, empty, items, unavailable, fits }: {
 }
 
 function stageStatus(items: WorkspaceItem[]): string {
-  const attention = items.filter((item) => item.column === 'attention').length;
-  if (attention > 0) return `${attention} ${attention === 1 ? 'needs' : 'need'} attention`;
+  if (items.some((item) => item.column === 'attention')) return 'Needs attention';
   const progress = items.filter((item) => item.column === 'progress').length;
   if (progress > 0) return `${progress} in progress`;
   return items.length > 0 ? `${items.length} ready to start` : '';
@@ -297,7 +297,7 @@ export function OperationsWorkspace({ items, unavailable = {}, shipPanel }: {
               sx={{
                 display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', columnGap: 1, alignItems: 'center',
                 textAlign: 'left', font: 'inherit', cursor: 'pointer', minWidth: 0, minHeight: 64, px: 1.5, py: 1,
-                borderRadius: '10px', border: '1px solid', borderColor: pressed ? 'var(--accent)' : 'var(--rule)',
+                borderRadius: CARD_RADIUS, border: '1px solid', borderColor: pressed ? 'var(--accent)' : 'var(--rule)',
                 bgcolor: pressed ? 'var(--accent-ghost)' : 'var(--surface)', color: 'var(--ink)',
                 boxShadow: pressed ? 'inset 0 0 0 1px var(--accent)' : 'none',
                 '&:hover': { borderColor: 'var(--accent-border)' },

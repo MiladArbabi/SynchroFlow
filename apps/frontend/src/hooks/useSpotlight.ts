@@ -36,7 +36,8 @@ export function useSpotlight(key: string) {
     onSettled: () => qc.invalidateQueries({ queryKey: ['user-state', 'onboarding-flags'] }),
   });
 
-  const isDismissed = flags?.[`spotlight:dismissed:${key}`] ?? false;
+  // P6-C C2: unknown preferences (loading or unreadable) show no coach.
+  const isDismissed = !flags || Boolean(flags[`spotlight:dismissed:${key}`]);
 
   return { isDismissed, isLoading, dismiss };
 }

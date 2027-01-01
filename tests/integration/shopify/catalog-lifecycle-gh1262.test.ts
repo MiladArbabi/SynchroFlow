@@ -121,6 +121,11 @@ import knex, { type Knex } from 'knex';
 // GH-1101: the latest protected security evolution; 0218 must leave it intact.
 import { assertSecurityPostconditions } from
   '../../../apps/backend/migrations/20261019120000_0217_shopify_manual_recovery';
+import { LEGACY_FINALIZER_SIGNATURE, STATE_BOUND_FINALIZER_SIGNATURE } from
+  '../../../apps/backend/migrations/20261021130000_0220_add_state_bound_shopify_reconnect_proof';
+// 0217 as superseded by 0220, 0266 and 0277: the postconditions of the current chain.
+import { assertSecurityPostconditions as assertCurrentSecurityPostconditions } from
+  '../../../apps/backend/migrations/20270101120000_0277_shopify_credential_rejection_health';
 
 const app = createApp();
 jest.setTimeout(180000);
@@ -2573,8 +2578,10 @@ describe('M1 — 0218 follows the protected reconnect tail and keeps every secur
 
   it('M1a — the protected runner applied 0212 → 0215 → 0216 → 0217 → 0218 in order, with recorded checksums', async () => {
     const ledger: string[] = await admin!('knex_migrations').orderBy('id', 'asc').pluck('name');
-    expect(ledger.filter((name) => /^2026101[6-9]|^2026102/.test(name))).toEqual(PROTECTED_TAIL);
-    expect(ledger.slice(-PROTECTED_TAIL.length)).toEqual(PROTECTED_TAIL);
+    // Contiguous and in order: nothing may be inserted inside the protected tail.
+    const start = ledger.indexOf(PROTECTED_TAIL[0]);
+    expect(start).toBeGreaterThan(-1);
+    expect(ledger.slice(start, start + PROTECTED_TAIL.length)).toEqual(PROTECTED_TAIL);
     expect(ledger.some((name) => name.includes('_0214_'))).toBe(false);
 
     const checksums = await admin!('migration_checksums').whereIn('name', PROTECTED_TAIL).select('name', 'checksum');
@@ -2585,8 +2592,23 @@ describe('M1 — 0218 follows the protected reconnect tail and keeps every secur
       .toBe(crypto.createHash('sha256').update(fs.readFileSync(compiled)).digest('hex'));
   });
 
-  it('M1b — the 0217 security postconditions still hold and no reconnect-authority table gained a watermark dependency', async () => {
-    await expect(assertSecurityPostconditions(admin!)).resolves.toBeUndefined();
+  it('M1b — the current successor of the 0217 security postconditions holds and no reconnect-authority table gained a watermark dependency', async () => {
+    // 0220 adds a state-bound finalizer beside the original. 0217 allows the reconnect
+    // owner only the original, so it rejects the chain. These are all either role owns.
+    await expect(assertSecurityPostconditions(admin!))
+      .rejects.toThrow(/RECONNECT_ROLE_OWNERSHIP_OR_MEMBERSHIP_INVALID/);
+    const owned = await admin!.raw(`
+      SELECT p.proowner::regrole::text AS owner,
+             p.oid = to_regprocedure('${LEGACY_FINALIZER_SIGNATURE}') AS original,
+             p.oid = to_regprocedure('${STATE_BOUND_FINALIZER_SIGNATURE}') AS state_bound
+        FROM pg_catalog.pg_proc p
+       WHERE p.proowner IN ('sf_shopify_reconnect_executor'::regrole, 'sf_shopify_reconnect_owner'::regrole)
+       ORDER BY p.pronargs`);
+    expect(owned.rows).toEqual([
+      { owner: 'sf_shopify_reconnect_owner', original: true, state_bound: false },
+      { owner: 'sf_shopify_reconnect_owner', original: false, state_bound: true },
+    ]);
+    await expect(assertCurrentSecurityPostconditions(admin!)).resolves.toBeUndefined();
     const authorityRefs = await admin!.raw(`
       SELECT count(*)::int AS refs
         FROM pg_catalog.pg_constraint k
@@ -2609,7 +2631,45 @@ describe('M1 — 0218 follows the protected reconnect tail and keeps every secur
       SELECT c.relrowsecurity, c.relforcerowsecurity,
              array(SELECT p.polcmd::text FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid ORDER BY 1) AS commands
         FROM pg_catalog.pg_class c WHERE c.oid = 'public.shopify_product_source_watermarks'::regclass`);
-    expect(table.rows[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true, commands: ['a', 'r', 'w'] });
+    expect(table.rows[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true, commands: ['a', 'd', 'r', 'r', 'w'] });
+
+    // GH-1076 (SAFE-02-PRIVACY-1076): the only additions are the erasure executor's
+    // tenant-bound SELECT and DELETE. The 0218 policies keep their commands.
+    const policies = await admin!.raw(`
+      SELECT policyname, cmd, permissive, roles::text[] AS roles, qual
+        FROM pg_catalog.pg_policies
+       WHERE schemaname = 'public' AND tablename = 'shopify_product_source_watermarks'
+       ORDER BY policyname`);
+    const erasureTenant =
+      "(shop_id = (NULLIF(current_setting('app.current_tenant'::text, true), ''::text))::integer)";
+    expect(policies.rows.map((p: any) => [p.policyname, p.cmd, p.permissive, p.roles.join(',')])).toEqual([
+      ['privacy_erasure_delete', 'DELETE', 'PERMISSIVE', 'sf_privacy_executor'],
+      ['privacy_erasure_select', 'SELECT', 'PERMISSIVE', 'sf_privacy_executor'],
+      ['shopify_product_source_watermarks_insert_policy', 'INSERT', 'PERMISSIVE', 'public'],
+      ['shopify_product_source_watermarks_select_policy', 'SELECT', 'PERMISSIVE', 'public'],
+      ['shopify_product_source_watermarks_update_policy', 'UPDATE', 'PERMISSIVE', 'public'],
+    ]);
+    expect(policies.rows.slice(0, 2).map((p: any) => p.qual)).toEqual([erasureTenant, erasureTenant]);
+
+    const executor = await admin!.raw(`
+      SELECT r.rolcanlogin, r.rolsuper, r.rolbypassrls, r.rolcreaterole, r.rolcreatedb, r.rolreplication,
+             (SELECT count(*)::int FROM pg_catalog.pg_auth_members m
+               WHERE m.member = r.oid OR m.roleid = r.oid) AS memberships,
+             has_table_privilege(r.oid, t.oid, 'DELETE') AS can_delete,
+             has_table_privilege(r.oid, t.oid, 'SELECT,INSERT,UPDATE,TRUNCATE,REFERENCES,TRIGGER') AS other_table,
+             has_any_column_privilege(r.oid, t.oid, 'INSERT,UPDATE,REFERENCES') AS column_write,
+             array(SELECT a.attname::text FROM pg_catalog.pg_attribute a
+                    WHERE a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
+                      AND has_column_privilege(r.oid, t.oid, a.attnum, 'SELECT')) AS selectable,
+             has_function_privilege(r.oid, '${DISCOVERY}', 'EXECUTE') AS can_discover
+        FROM pg_catalog.pg_roles r,
+             (SELECT 'public.shopify_product_source_watermarks'::regclass::oid AS oid) t
+       WHERE r.rolname = 'sf_privacy_executor'`);
+    expect(executor.rows).toEqual([{
+      rolcanlogin: false, rolsuper: false, rolbypassrls: false, rolcreaterole: false, rolcreatedb: false,
+      rolreplication: false, memberships: 0, can_delete: true, other_table: false, column_write: false,
+      selectable: ['shop_id'], can_discover: false,
+    }]);
 
     const roles = await admin!.raw(`
       SELECT rolname, rolsuper, rolbypassrls FROM pg_catalog.pg_roles
@@ -2647,6 +2707,11 @@ describe('M1 — 0218 follows the protected reconnect tail and keeps every secur
     expect(discovery.rows[0]).toEqual({
       prosecdef: true, proconfig: ['search_path=pg_catalog, public'], public_grant: false,
     });
+    const grantees = await admin!.raw(`
+      SELECT a.grantee::regrole::text AS grantee, a.privilege_type, a.is_grantable
+        FROM pg_catalog.pg_proc p, LATERAL pg_catalog.aclexplode(p.proacl) a
+       WHERE p.oid = '${DISCOVERY}'::regprocedure AND a.grantee <> p.proowner`);
+    expect(grantees.rows).toEqual([{ grantee: 'sf_app', privilege_type: 'EXECUTE', is_grantable: false }]);
 
     // Restricted runtime role without a tenant: rows exist, none are visible or writable.
     const total = await admin!('shopify_product_source_watermarks').count('* as c').first();
@@ -2666,6 +2731,22 @@ describe('M1 — 0218 follows the protected reconnect tail and keeps every secur
         source_updated_at: '2026-09-01T10:00:00Z',
       });
     })).rejects.toThrow(/row-level security/);
+
+    // With a tenant: only that shop's rows, for the runtime role and the erasure executor.
+    const owner = await admin!('shopify_product_source_watermarks')
+      .select('shop_id').count('* as c').groupBy('shop_id').first();
+    const seenBy = (db: Knex, role: string | null, tenant: string) => db.transaction(async (trx) => {
+      if (role) await trx.raw(`SET LOCAL ROLE ${role}`);
+      await trx.raw(`SELECT set_config('app.current_tenant', ?, true)`, [tenant]);
+      const rows = await trx('shopify_product_source_watermarks').select('shop_id');
+      return rows.map((row: any) => Number(row.shop_id));
+    });
+    const own = Array(Number(owner!.c)).fill(Number(owner!.shop_id));
+    expect(await seenBy(runtime!, null, String(owner!.shop_id))).toEqual(own);
+    expect(await seenBy(runtime!, null, '2147483647')).toEqual([]);
+    expect(await seenBy(admin!, 'sf_privacy_executor', String(owner!.shop_id))).toEqual(own);
+    expect(await seenBy(admin!, 'sf_privacy_executor', '2147483647')).toEqual([]);
+    expect(await seenBy(admin!, 'sf_privacy_executor', '')).toEqual([]);
   });
 });
 

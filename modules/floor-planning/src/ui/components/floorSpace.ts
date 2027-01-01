@@ -1,48 +1,21 @@
 // modules/floor-planning/src/ui/components/floorSpace.ts
 //
-// MAP-02 05 — where locations fit on the floor. The server decides
-// (geometry.validation.ts); this mirrors its overlap rule so that the editor
-// never offers a place the server would refuse. A parity test keeps them equal.
-//
-// - Two locations overlap when they share more than 0.05 m in BOTH directions.
-// - Only bins take up space. Aisles and shelf areas may hold or cross them.
-// - Inactive locations still stand on the floor and count.
-// - A change may not create an overlap or enlarge one (shared floor area).
+// MAP-02 05 — where locations fit on the floor. The calculation itself is shared
+// with the server (@lasyncro/shared, floor-space.ts); this adds what only the
+// editor needs: health of the whole plan, and moving several locations together.
 
-import { DEFAULT_COMPONENT_FOOTPRINT } from '@lasyncro/shared/ui';
+import {
+  floorOverlap, sameFloorSpace, zoneRect, type Floor, type FloorRect,
+} from '@lasyncro/shared';
 import type { WarehouseZone } from '../pages/FloorPlanningModuleFT2.js';
 
-export type Floor = { x: number; y: number; width: number; depth: number };
+export { floorOverlap, nearestFreePosition, sameFloorSpace, toMillimetre, zoneRect, type Floor, type FloorRect } from '@lasyncro/shared';
 export type PlacedZone = Pick<WarehouseZone, 'location_code' | 'type' | 'position_x' | 'position_y' | 'width' | 'depth'>;
-export type FloorRect = { x: number; y: number; w: number; d: number };
 
 const OVERLAP_TOLERANCE_MM = 50;
-
 const EDGE_EPSILON = 1e-6;
-/** Positions are saved with at most three decimals. */
-export const toMillimetre = (metres: number) => Number(metres.toFixed(3));
 
 export const noRoomMessage = (name: string) => `No free space for ${name} on this floor. Move a location or make the floor larger.`;
-
-/** Null without a position; a location without a saved size counts as drawn (1 x 0.8 m). */
-export function zoneRect(zone: PlacedZone): FloorRect | null {
-  if (zone.position_x == null || zone.position_y == null) return null;
-  return { x: Number(zone.position_x), y: Number(zone.position_y),
-    w: Number(zone.width ?? DEFAULT_COMPONENT_FOOTPRINT.width), d: Number(zone.depth ?? DEFAULT_COMPONENT_FOOTPRINT.depth) };
-}
-
-/** Shared floor area in mm², or 0 when the two do not overlap. Whole millimetres keep the limit exact. */
-export function floorOverlap(a: FloorRect | null, b: FloorRect | null): number {
-  if (!a || !b) return 0;
-  const across = Math.round((Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * 1000);
-  const down = Math.round((Math.min(a.y + a.d, b.y + b.d) - Math.max(a.y, b.y)) * 1000);
-  return across > OVERLAP_TOLERANCE_MM && down > OVERLAP_TOLERANCE_MM ? across * down : 0;
-}
-
-/** Locations of the same kind share the floor: bins with bins, aisles with aisles. */
-export function sameFloorSpace(a: PlacedZone['type'], b: PlacedZone['type']): boolean {
-  return a === b && (a === 'bin' || a === 'lane');
-}
 
 /** Every overlapping pair once. Overlapping aisles are reported here but never refused. */
 export function overlappingPairs(zones: readonly PlacedZone[]): Array<[string, string]> {
@@ -76,46 +49,6 @@ export function worsenedOverlapCodes(before: PlacedZone, after: PlacedZone, zone
   const to = zoneRect(after);
   return zones.filter(zone => zone.type === 'bin' && zone.location_code !== after.location_code
     && floorOverlap(to, zoneRect(zone)) > floorOverlap(from, zoneRect(zone))).map(zone => zone.location_code);
-}
-
-/**
- * The free position closest to `wanted`, or null when nothing fits. The closest
- * free spot always touches an edge (of a location or the floor) or keeps a
- * wanted coordinate, so only those need checking. Without a floor size there is
- * no outer limit.
- */
-export function nearestFreePosition(
-  item: { type: PlacedZone['type']; w: number; d: number },
-  wanted: { x: number; y: number },
-  zones: readonly PlacedZone[],
-  floor: Floor | null,
-): { x: number; y: number } | null {
-  const { w, d } = item;
-  const min = { x: floor?.x ?? 0, y: floor?.y ?? 0 };
-  const max = { x: floor ? floor.x + floor.width - w : Infinity, y: floor ? floor.y + floor.depth - d : Infinity };
-  if (max.x < min.x - EDGE_EPSILON || max.y < min.y - EDGE_EPSILON) return null;
-  const clamp = (value: number, axis: 'x' | 'y') => toMillimetre(Math.min(Math.max(value, min[axis]), Math.max(min[axis], max[axis])));
-  const start = { x: clamp(wanted.x, 'x'), y: clamp(wanted.y, 'y') };
-  const taken = zones.flatMap(zone => { const rect = sameFloorSpace(item.type, zone.type) ? zoneRect(zone) : null; return rect ? [rect] : []; });
-  const fits = (value: number, axis: 'x' | 'y') => value >= min[axis] - EDGE_EPSILON && value <= max[axis] + EDGE_EPSILON;
-
-  const columns = [...new Set([start.x, ...taken.flatMap(rect => [toMillimetre(rect.x + rect.w), toMillimetre(rect.x - w)])])]
-    .filter(x => fits(x, 'x'))
-    .sort((a, b) => Math.abs(a - start.x) - Math.abs(b - start.x));
-  let best: { x: number; y: number } | null = null;
-  let bestDistance = Infinity;
-  for (const x of columns) {
-    if (Math.abs(x - start.x) >= bestDistance) break;
-    const inTheWay = taken.filter(rect => floorOverlap({ x, y: rect.y, w, d: rect.d }, rect) > 0);
-    for (const y of [start.y, ...inTheWay.flatMap(rect => [toMillimetre(rect.y + rect.d), toMillimetre(rect.y - d)])]) {
-      const distance = Math.hypot(x - start.x, y - start.y);
-      if (distance >= bestDistance || !fits(y, 'y')) continue;
-      if (inTheWay.some(rect => floorOverlap({ x, y, w, d }, rect) > 0)) continue;
-      best = { x, y };
-      bestDistance = distance;
-    }
-  }
-  return best;
 }
 
 /** Counts how many ranges cover each index; answers which uncovered index is closest to another. */

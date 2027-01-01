@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { hideRefused, readUnlessRefused, type Refused } from '../../utils/refusedRead';
 import { axiosInstance } from 'api/axiosConfig';
 import { FT2DateRange } from '@lasyncro/ui-ft2';
 
@@ -49,10 +50,10 @@ export type OverviewModulesFt2Snapshot = {
 const DEFAULT_RANGE: FT2DateRange = { preset: 'past_30_days', from: null, to: null };
 
 export function useOverviewModulesFt2Snapshot(range: FT2DateRange = DEFAULT_RANGE, enabled = true) {
-  return useQuery<OverviewModulesFt2Snapshot>({
+  const result = hideRefused(useQuery<OverviewModulesFt2Snapshot | Refused>({
     queryKey: ['overview', 'modules-ft2', range.preset],
     enabled,
-    queryFn: async () => {
+    queryFn: () => readUnlessRefused<OverviewModulesFt2Snapshot>(async () => {
       const { data } = await axiosInstance.get(
         '/api/v1/modules/overview/modules-ft2',{
         params:
@@ -67,8 +68,9 @@ export function useOverviewModulesFt2Snapshot(range: FT2DateRange = DEFAULT_RANG
             },
         });
       return data;
-    },
-    refetchInterval: (query) =>
-      query.state.data ? false : 5000,
-  });
+    }),
+    // After a refusal it keeps asking, more slowly: only a successful read brings the figures back.
+    refetchInterval: (query) => (query.state.data == null ? 5000 : 'refused' in query.state.data ? 30_000 : false),
+  }));
+  return result;
 }

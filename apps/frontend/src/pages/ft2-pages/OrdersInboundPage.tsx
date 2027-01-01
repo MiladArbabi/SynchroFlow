@@ -17,7 +17,11 @@ import { useNavigate } from 'react-router-dom';
 import { Package, Plus, AlertTriangle, ChevronDown, ChevronUp } from 'lucide-react';
 import { axiosInstance } from 'api/axiosConfig';
 import { daysUntilCalendarDay } from '../../utils/calendarDays';
+import { OperationalContextShell, PulseGroup, PulsePanel, SortHeader, nextSort, sortRows, type ListSort } from '@lasyncro/shared/ui';
+import useConfig from 'hooks/useConfig';
 import { RECEIVE_JOB_OPEN_STATUSES } from '@lasyncro/shared';
+import { readStowTasks, STOW_TASKS_KEY, stowUnitsToPlace } from '../wms/stowTasks';
+import { PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 const TRIAGE_PREVIEW_LIMIT = 3;
 
@@ -49,12 +53,6 @@ interface ReceiveJob {
   closed_at: string | null;
 }
 
-interface StowTask {
-  stow_task_id: string;
-  quantity: number;
-  status: string;
-}
-
 interface DecisionItem {
   poId: string;
   supplier: string;
@@ -67,6 +65,16 @@ interface DecisionItem {
 }
 
 // ─── HOOKS ────────────────────────────────────────────
+
+/** Sortable columns of the purchase-order list, which is loaded whole. */
+const PO_VALUES = {
+  supplier: (po: PurchaseOrder) => po.supplier_name,
+  status: (po: PurchaseOrder) => po.status,
+  expected: (po: PurchaseOrder) => po.expected_delivery_date,
+  units: (po: PurchaseOrder) => Number(po.total_units_ordered),
+  received: (po: PurchaseOrder) => Number(po.total_units_ordered) > 0 ? Number(po.total_units_received) / Number(po.total_units_ordered) : null,
+};
+type PoColumn = keyof typeof PO_VALUES;
 
 function usePurchaseOrders() {
   return useQuery<{ purchase_orders: PurchaseOrder[] }>({
@@ -91,12 +99,9 @@ function useReceiveJobs() {
 }
 
 function useStowTasks() {
-  return useQuery<{ stow_tasks: StowTask[] }>({
-    queryKey: ['wms', 'stow-tasks'],
-    queryFn: async () => {
-      const { data } = await axiosInstance.get('/api/v1/wms/stow-tasks');
-      return data;
-    },
+  return useQuery({
+    queryKey: STOW_TASKS_KEY,
+    queryFn: readStowTasks,
     refetchInterval: 60_000,
   });
 }
@@ -158,20 +163,6 @@ function DeliverySignal({ expectedDate, status }: { expectedDate: string | null;
       <Typography sx={{ fontSize: 10, fontWeight: 500, color }}>
         {isOverdue ? `${Math.abs(days)}d overdue` : days === 0 ? 'Due today' : `In ${days}d`}
       </Typography>
-    </Box>
-  );
-}
-
-// ─── PULSE ROW ────────────────────────────────────────
-
-function PulseRow({ label, value, valueColor, sub }: { label: string; value: string; valueColor?: string; sub?: string }) {
-  return (
-    <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', py: 1, borderBottom: '1px solid var(--rule)' }}>
-      <Box>
-        <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)' }}>{label}</Typography>
-        {sub && <Typography sx={{ fontSize: 10, fontWeight: 300, color: 'var(--ink-4)', mt: 0.125 }}>{sub}</Typography>}
-      </Box>
-      <Typography sx={{ fontSize: 13, fontWeight: 600, color: valueColor ?? 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>{value}</Typography>
     </Box>
   );
 }
@@ -252,13 +243,14 @@ function DecisionBand({ label, accent, items, onReceive, onViewJob }: {
 
 export default function OrdersInboundPage() {
   const navigate = useNavigate();
+  const { state: { isOpsConsoleOpen } } = useConfig();
   const { data: poData, isLoading: poLoading, isError: poError } = usePurchaseOrders();
   const { data: rjData } = useReceiveJobs();
   const { data: stowData } = useStowTasks();
 
   const orders = useMemo(() => poData?.purchase_orders ?? [], [poData]);
   const receiveJobs = useMemo(() => rjData?.receive_jobs ?? [], [rjData]);
-  const stowTasks = useMemo(() => stowData?.stow_tasks ?? [], [stowData]);
+  const stowTasks = useMemo(() => stowData ?? [], [stowData]);
 
   // ── Receive action — inlined from SuppliersPortalPage (incl. 409 handling) ──
   const createReceiveJob = useCallback(async (poId: string) => {
@@ -301,7 +293,7 @@ const activeJobs = receiveJobs.filter(
   (j) => (RECEIVE_JOB_OPEN_STATUSES as readonly string[]).includes(j.status)
 ).length;
     const rejected = receiveJobs.reduce((s, j) => s + Number(j.units_rejected || 0), 0);
-    const stowUnits = stowTasks.reduce((s, t) => s + Number(t.quantity || 0), 0);
+    const stowUnits = stowUnitsToPlace(stowTasks);
     return { openPos: open.length, unitsExpected, arrivingSoon, activeJobs, rejected, stowUnits };
   }, [orders, receiveJobs, stowTasks]);
 
@@ -351,7 +343,8 @@ const activeJobs = receiveJobs.filter(
 
   const hasDecisions = critical.length > 0 || watch.length > 0;
 
-  // ── Table rows (all POs, open first by ETA) ──
+  const [poSort, setPoSort] = useState<ListSort<PoColumn> | null>(null);
+  // ── Table rows (all POs, open first by ETA until a heading is chosen) ──
   const tableRows = useMemo(() => {
     return [...orders].sort((a, b) => {
       const ao = isOpen(a.status) ? 0 : 1;
@@ -368,12 +361,12 @@ const activeJobs = receiveJobs.filter(
   return (
     <Box sx={{ bgcolor: 'var(--bg)', minHeight: '100%' }}>
 
-      <Box sx={{ p: '32px 40px' }}>
+      <Box sx={PAGE_FRAME}>
 
         {/* HEADER */}
         <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', mb: 3 }}>
           <Box>
-            <Typography sx={{ fontSize: 26, fontWeight: 700, color: 'var(--ink)', lineHeight: 1.1, letterSpacing: '-0.02em', mb: 0.375 }}>
+            <Typography component="h1" sx={{ ...PAGE_TITLE, mb: 0.375 }}>
               Inbound
             </Typography>
             <Typography sx={{ fontSize: 13, fontWeight: 300, color: 'var(--ink-3)' }}>
@@ -399,10 +392,9 @@ const activeJobs = receiveJobs.filter(
         ) : (
           <>
             {/* DECISION + PULSE */}
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2.25, alignItems: 'start', mb: 3 }}>
-
-              {/* Decision card */}
-              <Box sx={{ flex: '1 0 300px', minWidth: 0, bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '14px', overflow: 'hidden' }}>
+            <Box sx={{ mb: 3 }}>
+            <OperationalContextShell suppressRail={isOpsConsoleOpen} primary={
+              <Box sx={{ minWidth: 0, bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '14px', overflow: 'hidden' }}>
                 <Box sx={{ px: 2.5, pt: 2.25, pb: 1.5 }}>
                   <Typography sx={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Needs attention</Typography>
                   <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)', mt: 0.25 }}>
@@ -420,23 +412,24 @@ const activeJobs = receiveJobs.filter(
                   </Box>
                 )}
               </Box>
-
-              {/* Pulse card */}
-              <Box sx={{ flex: { xs: '1 0 300px', lg: '0 0 300px' }, minWidth: 0, bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '14px', p: '18px 20px' }}>
-                <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)', mb: 1 }}>
-                  Receiving health
-                </Typography>
-                <PulseRow label="At risk" value={atRiskCents > 0 ? fmtMoney(atRiskCents) : '$0'} valueColor={atRiskCents > 0 ? 'var(--critical-text)' : undefined} sub="value in critical POs" />
-                <PulseRow label="Open purchase orders" value={String(pulse.openPos)} />
-                <PulseRow label="Units expected" value={String(pulse.unitsExpected)} />
-                <PulseRow label="Arriving this week" value={String(pulse.arrivingSoon)} valueColor={pulse.arrivingSoon > 0 ? 'var(--warning-text)' : undefined} />
-                <PulseRow label="Short / rejected" value={String(pulse.rejected)} valueColor={pulse.rejected > 0 ? 'var(--critical-text)' : undefined} />
-                <PulseRow label="Awaiting stow" value={String(pulse.stowUnits)} valueColor={pulse.stowUnits > 0 ? 'var(--warning-text)' : undefined} sub="received, not yet in a pickable bin" />
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', pt: 1 }}>
-                  <Typography sx={{ fontSize: 12, fontWeight: 300, color: 'var(--ink-3)' }}>Receiving now</Typography>
-                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: pulse.activeJobs > 0 ? 'var(--good-ink)' : 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>{pulse.activeJobs}</Typography>
-                </Box>
-              </Box>
+            } rail={
+              <PulsePanel title="Receiving health">
+                {/* A failed read has no figures: '—', never zero. */}
+                <PulseGroup label="Risk" metrics={[
+                  { label: 'At risk in critical POs', value: poError ? '—' : atRiskCents > 0 ? fmtMoney(atRiskCents) : '$0' },
+                  { label: 'Short / rejected', value: poError ? '—' : pulse.rejected },
+                ]} />
+                <PulseGroup label="Expected" metrics={[
+                  { label: 'Open purchase orders', value: poError ? '—' : pulse.openPos },
+                  { label: 'Units expected', value: poError ? '—' : pulse.unitsExpected },
+                  { label: 'Arriving this week', value: poError ? '—' : pulse.arrivingSoon },
+                ]} />
+                <PulseGroup label="Receiving" metrics={[
+                  { label: 'Receiving now', value: poError ? '—' : pulse.activeJobs },
+                  { label: 'Received, not in a pick bin', value: poError ? '—' : pulse.stowUnits },
+                ]} />
+              </PulsePanel>
+            } />
             </Box>
 
             {/* INCOMING STOCK TABLE */}
@@ -459,16 +452,16 @@ const activeJobs = receiveJobs.filter(
               <Box sx={{ bgcolor: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: '14px', overflow: 'hidden' }}>
                 {/* Header */}
                 <Box sx={{ display: 'grid', gridTemplateColumns: COLS, px: 2, py: 1.25, bgcolor: 'var(--bg-2)', borderBottom: '1px solid var(--rule)' }}>
-                  <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Supplier · PO</Typography>
-                  <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Status</Typography>
-                  <Typography sx={{ display: { xs: 'none', lg: 'block' }, fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Expected</Typography>
-                  <Typography sx={{ display: { xs: 'none', lg: 'block' }, fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Units</Typography>
-                  <Typography sx={{ display: { xs: 'none', lg: 'block' }, fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Received</Typography>
-                  <Typography sx={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--ink-4)' }}>Action</Typography>
+                  {([['Supplier · PO', 'supplier', false], ['Status', 'status', false], ['Expected', 'expected', true], ['Units', 'units', true], ['Received', 'received', true]] as const).map(([label, key, wide]) => (
+                    <Box key={key} sx={wide ? { display: { xs: 'none', lg: 'block' } } : undefined}>
+                      <SortHeader label={label} active={poSort?.key === key} dir={poSort?.dir ?? 'asc'} onClick={() => setPoSort(current => nextSort(current, key))} />
+                    </Box>
+                  ))}
+                  <Typography sx={{ fontSize: 11, fontWeight: 500, letterSpacing: { xs: 0, lg: '0.06em' }, textTransform: 'uppercase', color: 'var(--ink-3)', alignSelf: 'center' }}>Action</Typography>
                 </Box>
 
                 {/* Rows */}
-                {tableRows.map(po => {
+                {(poSort ? sortRows(tableRows, PO_VALUES[poSort.key], poSort.dir) : tableRows).map(po => {
                   const unitsOrdered = Number(po.total_units_ordered);
                   const unitsReceived = Number(po.total_units_received);
                   const progressPct = unitsOrdered > 0 ? Math.round((unitsReceived / unitsOrdered) * 100) : 0;

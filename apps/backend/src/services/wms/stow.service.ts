@@ -532,7 +532,12 @@ export async function confirmStow(
   }
 
     const completedAt = new Date();
-    let qty = quantityPlaced ?? task.quantity; // support partial stow
+    // Release D — a confirm never places more than the task still holds.
+    const outstanding = Number(task.quantity) - Number(task.quantity_placed) - Number(task.quantity_excepted);
+    let qty = quantityPlaced ?? outstanding; // support partial stow
+    if (!counted && (!Number.isInteger(qty) || qty < 1 || qty > outstanding)) {
+      throw new Error(`[STOW_CONFIRM] QUANTITY_EXCEEDS_OUTSTANDING: ${qty} of ${outstanding}`);
+    }
     const isInboundStock = task.trigger === 'inbound_stock';
     let countedUnitIds: string[] | null = null;
 
@@ -871,6 +876,46 @@ export async function confirmStow(
 
   if (countedUnitIds) {
     stowUnitIds.push(...countedUnitIds);
+  } else if (isReturnRestockCredit) {
+    // Release D — a return puts back units that are out of the warehouse. One already in stock would be counted
+    // twice, so it is never counted again. The unit sent with a product-barcode scan is the resolver's pick, often one
+    // still in stock or still waiting after receiving: units that are out are taken first. A unit marked received fills
+    // what is left only when its receipt is finished and has no putaway left, so normal putaway never comes up short.
+    const scanned = lasyncroUnitId
+      ? await trx('inventory_units')
+        .where({ shop_id: shopId, lasyncro_unit_id: lasyncroUnitId, lasyncro_variant_id: task.lasyncro_variant_id })
+        .forUpdate().first('status')
+      : undefined;
+    if (lasyncroUnitId && !scanned) {
+      throw new Error(`[STOW_CONFIRM] RETURN_UNIT_NOT_STOWABLE: ${lasyncroUnitId}`);
+    }
+    const noPutawayWaiting = (query: Knex.QueryBuilder) => query.whereRaw(`
+      EXISTS (SELECT 1 FROM receive_job_lines l
+                JOIN receive_jobs j ON j.receive_job_id = l.receive_job_id AND j.shop_id = l.shop_id
+               WHERE l.shop_id = inventory_units.shop_id AND l.receive_job_line_id = inventory_units.receive_job_line_id
+                 AND j.status::text = 'closed' AND COALESCE(l.quantity_deferred, 0) = 0)
+      AND NOT EXISTS (SELECT 1 FROM stow_tasks t
+               WHERE t.shop_id = inventory_units.shop_id AND t.receive_job_line_id = inventory_units.receive_job_line_id
+                 AND t.trigger = 'inbound_stock' AND (t.status::text <> 'completed' OR COALESCE(t.quantity_excepted, 0) > 0))`);
+    // One rule for the scanned unit and the automatic pick: a unit in any other state (picked, packed, stowed, lost)
+    // is never touched. Within each group the scanned unit goes first.
+    const pool = (statuses: string[]) => trx('inventory_units')
+      .where({ shop_id: shopId, lasyncro_variant_id: task.lasyncro_variant_id })
+      .whereIn('status', statuses)
+      .modify((query) => { if (statuses.includes('received')) noPutawayWaiting(query); });
+    const take = async (statuses: string[]) => {
+      if (lasyncroUnitId && qty > stowUnitIds.length && !stowUnitIds.includes(lasyncroUnitId)
+        && await pool(statuses).where({ lasyncro_unit_id: lasyncroUnitId }).first('lasyncro_unit_id')) {
+        stowUnitIds.push(lasyncroUnitId);
+      }
+      if (qty <= stowUnitIds.length) return;
+      stowUnitIds.push(...await pool(statuses)
+        .whereNotIn('lasyncro_unit_id', stowUnitIds)
+        .orderBy('received_at', 'asc').orderBy('lasyncro_unit_id')
+        .limit(qty - stowUnitIds.length).forUpdate().pluck('lasyncro_unit_id'));
+    };
+    await take(['shipped', 'returned']);
+    await take(['received']);
   } else if (isInboundStock) {
     if (!lasyncroUnitId) {
       throw new Error('[STOW_CONFIRM] INBOUND_LSU_REQUIRED');
@@ -920,10 +965,16 @@ export async function confirmStow(
     stowUnitIds.push(...fifoIds);
   }
 
-  if (stowUnitIds.length === 0) {
+  // A return with no usable unit is the same refusal as too few, answered below.
+  if (stowUnitIds.length === 0 && !isReturnRestockCredit) {
     throw new Error(
       `[STOW_CONFIRM] No physical units resolved for task ${stowTaskId}`
     );
+  }
+
+  // Release D — stock, movements, units and task progress settle the same count, or nothing is written.
+  if (stowUnitIds.length !== qty) {
+    throw new Error(`[STOW_CONFIRM] UNIT_QUANTITY_MISMATCH: ${stowUnitIds.length} units for ${qty}`);
   }
 
   // STOW-SPLIT-01 — inventory_units has two identities with different roles:
@@ -954,6 +1005,12 @@ export async function confirmStow(
       `[STOW_CONFIRM] Inventory-unit UUID missing for ${unresolvedReferenceIds.join(', ')}`
     );
   }
+
+  const returnedBefore = new Set<string>(isReturnRestockCredit
+    ? await trx('inventory_movements')
+      .where({ shop_id: shopId, reference_type: 'inventory_unit', movement_type: 'refund_return', location_code: task.location_code })
+      .whereIn('reference_id', unitReferenceRows.map((row) => row.id)).pluck('reference_id')
+    : []);
 
   // 3. Write inventory movements — one debit/credit pair PER UNIT.
   let firstCreditMovementId: string | null = null;
@@ -1023,11 +1080,13 @@ export async function confirmStow(
           : 'location_transfer',
         quantity_delta: 1,
         location_code: task.location_code,
-        reference_type: 'inventory_unit',
-
         // Same physical unit as the debit side of the transfer. Both ledger rows
         // therefore reference one canonical inventory_units.id UUID.
-        reference_id: unitReferenceId,
+        // Release D — a unit returned a second time into the same bin needs its own reference: the ledger allows
+        // one movement per reference, variant, bin and type.
+        ...(returnedBefore.has(unitReferenceId)
+          ? { reference_type: 'inventory_unit_return', reference_id: uuidv5(`${stowTaskId}:${unitId}:return`, STOW_NAMESPACE) }
+          : { reference_type: 'inventory_unit', reference_id: unitReferenceId }),
 
         platform: 'wms',
         occurred_at: completedAt,
@@ -1067,7 +1126,8 @@ export async function confirmStow(
     });
   // SF-PICK-UX-ADAPTIVE-01-QUANTITY-CUSTODY-001 — the scanned LSU is
   // physically verified here; its identity is trusted again.
-  if (lasyncroUnitId) {
+  // A return that placed another unit instead of the scanned one has not verified the scanned one.
+  if (lasyncroUnitId && (!isReturnRestockCredit || stowUnitIds.includes(lasyncroUnitId))) {
     await trx('inventory_units')
       .where({ shop_id: shopId, lasyncro_unit_id: lasyncroUnitId, identity_unverified: true })
       .update({ identity_unverified: false });

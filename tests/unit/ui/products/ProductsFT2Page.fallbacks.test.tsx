@@ -33,18 +33,16 @@ beforeEach(() => mockSummary.mockReturnValue(ready));
 it('loading totals leave Stock mounted without invented quantities', async () => {
   mockSummary.mockReturnValue({ isLoading: true });
   showStock();
-  fireEvent.click(screen.getByRole('button', { name: 'Totals' }));
-  expect(within(screen.getByRole('region', { name: 'Totals' })).getByRole('status').textContent).toBe('Loading totals…');
+  expect(within(screen.getByRole('region', { name: 'Inventory state' })).getByRole('status').textContent).toContain('Loading totals…');
   expect(await screen.findByText('No items yet.')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Totals' })).queryByText('0')).toBeNull();
+  expect(within(screen.getByRole('region', { name: 'Inventory state' })).queryByText('0')).toBeNull();
 });
 
 it('a failed summary can be retried without losing the list', async () => {
   const refetch = jest.fn();
   mockSummary.mockReturnValue({ isError: true, refetch });
   showStock();
-  fireEvent.click(screen.getByRole('button', { name: 'Totals' }));
-  const panel = within(screen.getByRole('region', { name: 'Totals' }));
+  const panel = within(screen.getByRole('region', { name: 'Inventory state' }));
   expect(panel.getByRole('alert')).toHaveTextContent('Totals could not be loaded');
   expect(panel.queryByText('0')).toBeNull();
   fireEvent.click(panel.getByRole('button', { name: 'Try again' }));
@@ -59,7 +57,6 @@ it.each(['loading', 'error'])('list %s leaves independent totals usable', async 
   showStock();
   if (status === 'loading') expect(screen.getByText('Loading stock…')).toBeVisible();
   else expect(await screen.findByText(/Stock could not be loaded/)).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Totals' }));
   expect(screen.getByText('On hand').parentElement).toHaveTextContent('4');
   if (status === 'error') {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

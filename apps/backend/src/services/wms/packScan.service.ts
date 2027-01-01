@@ -57,7 +57,8 @@ export function dispatchPackCommitEffects(shopId: number, effects: PackCommitEff
       payload: {
         title: n.title,
         body: n.body,
-        data: { route: n.route, alert_type: 'billing_usage_threshold' },
+        url: n.route,
+        data: { alert_type: 'billing_usage_threshold' },
       },
     }).catch((err) => {
       console.error('[PACK_CLOSURE][BILLING_USAGE_NOTIFICATION_FAILED]', {

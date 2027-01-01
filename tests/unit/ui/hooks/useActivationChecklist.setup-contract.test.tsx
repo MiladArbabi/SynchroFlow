@@ -484,7 +484,7 @@ describe('useActivationChecklist — first-entry projection (GH-1165)', () => {
     // actionable until the Shopify Location prerequisite is satisfied.
     expect(mapItem(result.current.firstEntryItems)).toEqual({
       key: 'first-entry-map',
-      label: 'Map warehouse basics',
+      label: 'Map warehouse',
       complete: false,
       subtitle: 'Define where stock lives and work happens.',
     });
@@ -518,7 +518,7 @@ describe('useActivationChecklist — first-entry projection (GH-1165)', () => {
 
     expect(mapItem(result.current.firstEntryItems)?.complete).toBe(true);
     // GH-1183: satisfaction is explicitly limited to the minimum milestone.
-    expect(mapItem(result.current.firstEntryItems)?.label).toMatch(/map.*basics/i);
+    expect(mapItem(result.current.firstEntryItems)?.label).toMatch(/map warehouse/i);
     expect(buildSetupRows(result.current.firstEntryItems).find(row => row.id === 'setup:first-entry-map')?.action)
       .toMatchObject({ kind: 'navigate', route: '/warehouse/floor-planning?tab=setup&view=canvas' });
 
@@ -684,7 +684,7 @@ describe('GH-1183 canonical minimum mapping observation', () => {
 
 // GH-1179 revised first-entry dependency graph: Shopify Location precedes floor mapping.
 // The merchant gets one obvious next setup action at a time:
-// Shopify Location → Map warehouse basics → Count opening stock.
+// Shopify Location → Map warehouse → Count opening stock.
 describe('GH-1179 first-entry Shopify Location milestone', () => {
   beforeEach(() => jest.clearAllMocks());
 
@@ -735,7 +735,7 @@ describe('GH-1179 first-entry Shopify Location milestone', () => {
 
     expect(mapItem(result.current.firstEntryItems)).toMatchObject({
       key: 'first-entry-map',
-      label: 'Map warehouse basics',
+      label: 'Map warehouse',
       complete: false,
     });
 

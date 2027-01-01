@@ -1,13 +1,14 @@
-import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Box, Button, Divider, ListSubheader, Menu, MenuItem, TextField, Typography, useMediaQuery } from '@mui/material';
+import { Box, Button, Typography } from '@mui/material';
+import useConfig from 'hooks/useConfig';
 import { useSearchParams } from 'react-router-dom';
 import { axiosInstance } from 'api/axiosConfig';
-import { ExportDrawer } from '../../components/ExportDrawer';
+import { FilterChipGroup, InlineNotice, ListPagination, ListSearchField, OperationalContextShell, PulseActionRow, PulseGroup, PulsePanel, SortHeader, TABLE_DENSITY } from '@lasyncro/shared/ui';
 import { daysLeftText } from './ItemStockSection';
 import { useProductsOperatorSummary } from './useProductsOperatorSummary';
 import { VariantDetailModalHost } from '../ft2-pages/VariantDetailModalHost';
-import { StockActions, stockItemName, stockLines, belowZeroLines, type StockFacts } from '../orders/StockShortage';
+import { NOT_COUNTED, StockActions, stockItemName, stockLines, belowZeroLines, type StockFacts } from '../orders/StockShortage';
+import { PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 const views = { needs: 'Needs action', reorder: 'Reorder soon', incoming: 'On the way', low: 'Low', all: 'All' };
 type View = keyof typeof views;
@@ -39,45 +40,38 @@ const sorts: Array<{ key: string; label: string; plan: Plan | null }> = [
 ];
 
 const button = { minHeight: 44, minWidth: 44, textTransform: 'none', color: 'var(--ink-2)' } as const;
-const tool = { ...button, border: '1px solid var(--rule)', borderRadius: '6px', px: 1.5 } as const;
-const menuItem = { minHeight: 44, fontSize: 14 } as const;
 const range = { preset: 'past_30_days', from: null, to: null } as const;
 
-/** Whole-shop figures, read only when opened. A figure that is not known says so, never 0. */
-function StockTotals() {
+/** One track per column; the header and every row share it. */
+const COLUMNS = { xs: 'minmax(0, 1fr)', sm: 'minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr)' };
+
+/** Whole-shop figures in the shared Pulse. A figure that is not known says so, never 0. */
+function InventoryPulse() {
   const query = useProductsOperatorSummary(range);
-  if (query.isLoading) return <Typography role="status" sx={{ fontSize: 13 }}>Loading totals…</Typography>;
   const state = query.data?.inventoryState;
-  if (query.isError || !state) return (
-    <Box role="alert" sx={{ fontSize: 13 }}>Totals could not be loaded.
-      <Button sx={button} onClick={() => void query.refetch()}>Try again</Button>
-    </Box>
-  );
   const blocked = query.data?.sellability?.blockedReasons;
-  const figures: Array<[string, number | null | undefined]> = [
-    ['On hand', state.onHandUnits], ['Available', state.availableUnits], ['Reserved', state.reservedUnits],
-    ['Items not received', blocked?.noInventory], ['Items below zero', blocked?.phantom], ['Items without a pick location', state.noValidPickLocationCount],
-  ];
+  const metric = (label: string, value: number | null | undefined) => value === null || value === undefined
+    ? { label, value: 'Unavailable', unknown: true } : { label, value: value.toLocaleString() };
   return (
-    <Box component="dl" sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 3, rowGap: 1, m: 0 }}>
-      {figures.map(([label, value]) => (
-        <Box key={label}>
-          <Typography component="dt" sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{label}</Typography>
-          <Typography component="dd" sx={{ m: 0, fontSize: 16, fontWeight: 500 }}>{value?.toLocaleString() ?? 'Unknown'}</Typography>
-        </Box>
-      ))}
-    </Box>
+    <PulsePanel title="Inventory state">
+      {query.isLoading ? <PulseActionRow state="loading" label="Loading totals…" />
+        : query.isError || !state ? (
+          <InlineNotice tone="error" action={<Button sx={button} onClick={() => void query.refetch()}>Try again</Button>}>
+            Totals could not be loaded.
+          </InlineNotice>
+        ) : <>
+          <PulseGroup label="Units" metrics={[metric('On hand', state.onHandUnits), metric('Available', state.availableUnits), metric('Reserved', state.reservedUnits)]} />
+          <PulseGroup label="Items" metrics={[metric('Items not received', blocked?.noInventory), metric('Items below zero', blocked?.phantom),
+            metric('Items without a pick location', state.noValidPickLocationCount)]} />
+        </>}
+    </PulsePanel>
   );
 }
 
 /** `has`: what this plan and role show here. The server applies the same rules to the data. */
 export default function StockWorkspace({ has = noAccess }: { has?: Record<Plan | 'exports', boolean> }) {
   const [params, setParams] = useSearchParams();
-  const phone = useMediaQuery('(max-width: 599.95px)');
-  const [totalsOpen, setTotalsOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
-  const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
+  const { state: { isOpsConsoleOpen } } = useConfig();
 
   const requested = params.get('view');
   const known: View = requested && Object.prototype.hasOwnProperty.call(views, requested) ? requested as View : 'needs';
@@ -103,9 +97,6 @@ export default function StockWorkspace({ has = noAccess }: { has?: Record<Plan |
     setParams(next, { replace: true });
   };
   const update = (key: string, value: string) => change({ [key]: value });
-  const pick = (group: typeof filterGroups[number], key: string) => update('filter', [
-    ...filters.filter((other) => !Object.prototype.hasOwnProperty.call(group.options, other)), ...(filters.includes(key) ? [] : [key]),
-  ].join(','));
   const extra = { ...(filter ? { filter } : {}), ...(sort !== usual ? { sort } : {}) };
   const query = useQuery<StockPage>({
     queryKey: ['products', 'stock', view, search, page, filter, sort],
@@ -116,9 +107,12 @@ export default function StockWorkspace({ has = noAccess }: { has?: Record<Plan |
       if (!Array.isArray(data?.rows) || !data.counts) throw new Error('Incomplete stock page');
       return data;
     },
+    // Earlier rows stay on screen while the next ones load; they cannot be acted on.
+    placeholderData: keepPreviousData,
     retry: false,
   });
   const result = query.data;
+  const stale = query.isPlaceholderData;
   // Working out who runs out covers the whole shop, so other views ask for this one count apart.
   const reorder = useQuery<number>({
     queryKey: ['products', 'stock', 'reorder-count', search, filter],
@@ -134,109 +128,107 @@ export default function StockWorkspace({ has = noAccess }: { has?: Record<Plan |
     },
   });
   const count = (key: View) => key === 'reorder' ? result?.counts.reorder ?? reorder.data : result?.counts[key];
-  const pages = result ? Math.ceil((count(view) ?? 0) / result.limit) : 0;
   // Another item is not part of the order this address came from.
   const open = (id: string) => change({ variant: id, orderId: '', treatmentKey: '' });
-  const exportButton = has.exports && <Button sx={tool} onClick={() => setExporting(true)}>Export</Button>;
   return (
-    <Box sx={{ height: '100%', minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column',
-      p: { xs: 1.5, md: 3 }, gap: 1, boxSizing: 'border-box', color: 'var(--ink)' }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-        <Typography component="h1" sx={{ fontSize: 22, fontWeight: 500, mr: 'auto' }}>Stock</Typography>
-        <Button sx={tool} aria-expanded={totalsOpen} aria-controls="stock-totals" onClick={() => setTotalsOpen(!totalsOpen)}>Totals</Button>
-        {!phone && exportButton}
+    // Outbound's list geometry: viewport-bounded from lg, only the rows scroll.
+    <Box sx={{ bgcolor: 'var(--bg)', color: 'var(--ink)', minHeight: '100%', height: { lg: '100%' }, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+      <Box sx={{ ...PAGE_FRAME, flex: { lg: 1 }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column' }}>
+      {/* As tall as the Items title row, which holds a button, so both tables start level. */}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexShrink: 0, minHeight: '36.5px', '@media (pointer: coarse)': { minHeight: 44 } }}>
+        <Typography component="h1" sx={{ ...PAGE_TITLE, mr: 'auto' }}>Stock</Typography>
       </Box>
-      <Box id="stock-totals" role="region" aria-label="Totals" hidden={!totalsOpen} sx={totalsOpen
-        ? { p: 1.5, border: '1px solid var(--rule)', borderRadius: '8px', display: 'grid', gap: 1, justifyItems: 'start' } : { display: 'none' }}>
-        {totalsOpen && <><StockTotals />{phone && exportButton}</>}
+      <Box sx={{ display: 'flex', flexDirection: 'column', flex: { lg: 1 }, minHeight: { lg: 0 },
+        '& > [data-operational-context-shell]': { flex: { lg: 1 }, minHeight: { lg: 0 }, gridTemplateRows: { lg: 'minmax(0, 1fr)' } },
+        '& [data-shell-track]': { minHeight: { lg: 0 } } }}>
+      <OperationalContextShell suppressRail={isOpsConsoleOpen} rail={<InventoryPulse />} primary={
+        <Box sx={{ minWidth: 0, height: { lg: '100%' }, display: 'flex', flexDirection: 'column' }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', mb: 2, flexShrink: 0 }}>
+        <FilterChipGroup label="Stock views" active={view} onSelect={key => update('view', key)}
+          options={(Object.keys(views) as View[]).filter(key => key !== 'reorder' || has.forecast)
+            .map(key => ({ key, label: `${views[key]} ${count(key) ?? ''}`.trim() }))} />
+        <Box sx={{ flex: '1 1 220px', minWidth: 0 }}>
+          <ListSearchField fill label="Search item or SKU" maxLength={200} value={search} onChange={value => update('search', value)} />
+        </Box>
+        {/* A filter arrives only by link; it is named here and removed with one press. */}
+        {filters.length > 0 && (
+          <FilterChipGroup label="Applied filters" active={new Set(filters)}
+            options={filters.map(key => ({ key, label: `${groups.map(group => group.options[key]).find(Boolean)} ×` }))}
+            onSelect={key => update('filter', filters.filter(other => other !== key).join(','))} />
+        )}
       </Box>
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
-        <Box role="group" aria-label="Stock views" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-          {(Object.keys(views) as View[]).filter(key => key !== 'reorder' || has.forecast).map(key => (
-            <Button key={key} aria-pressed={view === key} onClick={() => update('view', key)}
-              sx={{ ...button, bgcolor: view === key ? 'var(--accent-ghost)' : 'transparent' }}>
-              {views[key]} {count(key) ?? ''}
-            </Button>
+        <Box sx={{ ...TABLE_DENSITY.panel, overflow: 'hidden', flex: { lg: 1 }, minHeight: { lg: 0 }, display: 'flex', flexDirection: 'column' }}>
+        {/* A heading sorts only where the server has that order for the whole list. */}
+        <Box sx={{ display: { xs: 'flex', sm: 'grid' }, flexWrap: 'wrap', gridTemplateColumns: COLUMNS, alignItems: 'center', columnGap: 2, px: TABLE_DENSITY.cellPx, py: TABLE_DENSITY.headerPy, borderBottom: TABLE_DENSITY.rule, flexShrink: 0 }}>
+          {([['Item', 'name', 'asc'], ['Stock', 'short', 'desc'], ['Next step', 'priority', 'desc']] as const).map(([label, key, dir]) => (
+            choices.some(choice => choice.key === key) ? (
+              <SortHeader key={key} label={label} active={sort === key} dir={dir} onClick={() => update('sort', key === usual ? '' : key)} />
+            ) : (
+              <Typography key={key} sx={{ fontSize: 11, fontWeight: 500, letterSpacing: { xs: 0, lg: '0.06em' }, textTransform: 'uppercase', color: 'var(--ink-3)', minHeight: 32, display: 'flex', alignItems: 'center' }}>{label}</Typography>
+            )
           ))}
         </Box>
-        <TextField type="search" size="small" placeholder="Search item or SKU" value={search}
-          inputProps={{ 'aria-label': 'Search item or SKU', maxLength: 200 }}
-          onChange={event => update('search', event.target.value)}
-          sx={{ flex: '1 1 220px', minWidth: 0, '& input': { minHeight: 44, boxSizing: 'border-box' } }} />
-        {groups.length > 0 && <>
-          <Button sx={tool} aria-haspopup="menu" aria-expanded={filterAnchor !== null} onClick={event => setFilterAnchor(event.currentTarget)}>
-            {filters.length ? `Filter · ${filters.length}` : 'Filter'}
-          </Button>
-          <Button sx={tool} aria-haspopup="menu" aria-expanded={sortAnchor !== null}
-            aria-label={`Sort: ${sorts.find(({ key }) => key === sort)?.label}`} onClick={event => setSortAnchor(event.currentTarget)}>Sort</Button>
-          <Menu anchorEl={filterAnchor} open={filterAnchor !== null} onClose={() => setFilterAnchor(null)} MenuListProps={{ 'aria-label': 'Filter' }}>
-            {groups.flatMap(group => [
-              <ListSubheader key={group.label} sx={{ lineHeight: '32px', fontSize: 12 }}>{group.label}</ListSubheader>,
-              ...Object.entries(group.options).map(([key, label]) => (
-                <MenuItem key={key} role="menuitemradio" aria-checked={filters.includes(key)} selected={filters.includes(key)}
-                  sx={menuItem} onClick={() => pick(group, key)}>{label}</MenuItem>
-              )),
-            ])}
-            <Divider />
-            <MenuItem sx={menuItem} disabled={!filters.length} onClick={() => { update('filter', ''); setFilterAnchor(null); }}>Clear filters</MenuItem>
-          </Menu>
-          <Menu anchorEl={sortAnchor} open={sortAnchor !== null} onClose={() => setSortAnchor(null)} MenuListProps={{ 'aria-label': 'Sort' }}>
-            {choices.map(({ key, label }) => (
-              <MenuItem key={key} role="menuitemradio" aria-checked={sort === key} selected={sort === key} sx={menuItem}
-                onClick={() => { update('sort', key === usual ? '' : key); setSortAnchor(null); }}>{label}</MenuItem>
-            ))}
-          </Menu>
-        </>}
-      </Box>
-      <Box role="region" aria-label="Stock items" sx={{ flex: 1, minHeight: 0, overflowY: 'auto',
-        overflowWrap: 'anywhere', borderTop: '1px solid var(--rule)' }}>
+      <Box role="region" aria-label="Stock items" sx={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowWrap: 'anywhere', '& > [role=status], & > p': { px: TABLE_DENSITY.cellPx } }}>
         {query.isLoading && <Typography role="status">Loading stock…</Typography>}
-        {query.isError && <Box role="alert">Stock could not be loaded.
-          <Button sx={button} onClick={() => void query.refetch()}>Try again</Button>
-        </Box>}
+        {query.isError && <InlineNotice tone="error" spacing={{ mt: 1 }}
+          action={<Button sx={button} onClick={() => void query.refetch()}>Try again</Button>}>Stock could not be loaded.</InlineNotice>}
+        {stale && <Typography role="status" sx={{ py: 0.75, fontSize: 12.5, color: 'var(--ink-3)' }}>Showing earlier results while loading…</Typography>}
         {!query.isError && result?.rows.length === 0 && (
           <Typography sx={{ py: 2 }}>{search.trim() || filters.length ? 'No matching items.' : result.total === 0
             ? 'No items yet.' : view === 'needs' ? 'Nothing needs attention.' : 'No items in this view.'}</Typography>
         )}
+        {/* A disabled fieldset turns off every control of the earlier rows. */}
+        <Box component="fieldset" disabled={stale} sx={{ border: 0, m: 0, p: 0, minWidth: 0, opacity: stale ? 0.55 : 1 }}>
         {!query.isError && result?.rows.map(item => {
           const supply = item.supply;
           const complete = Boolean(item.nextStep && Array.isArray(supply?.deliveries)
             && Array.isArray(supply?.belowZero) && Number.isFinite(supply?.available)
             && Number.isFinite(supply?.needed) && Number.isFinite(supply?.short));
           return (
-            <Box key={item.variantId} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center',
-              gap: 1.5, py: 1.5, borderBottom: '1px solid var(--rule)', '& button': { minHeight: 44, minWidth: 44 } }}>
-              <Box sx={{ flex: '1 1 200px', minWidth: 0 }}>
-                <Button sx={{ ...button, textAlign: 'left', px: 0, fontWeight: 600 }} onClick={() => open(item.variantId)}>
-                  {stockItemName(item)}
-                </Button>
-                <Typography sx={{ fontSize: 12, color: 'var(--ink-3)' }}>{item.identity.sku}</Typography>
-              </Box>
-              <Box sx={{ flex: '2 1 250px', minWidth: 0 }}>
-                <Typography sx={{ fontSize: 14 }}>Available {supply?.available ?? 'Unknown'} · Needed {supply?.needed ?? 'Unknown'}
-                  {complete && supply.short > 0 && ` · ${supply.short} short`}
+            <Box key={item.variantId} sx={{ display: 'grid', gridTemplateColumns: COLUMNS, alignItems: 'center',
+              columnGap: 2, rowGap: 0.5, py: TABLE_DENSITY.cellPy, px: TABLE_DENSITY.cellPx, borderBottom: TABLE_DENSITY.rule, fontSize: TABLE_DENSITY.fontSize }}>
+              <Button sx={{ ...button, p: 0, minWidth: 0, width: '100%', minHeight: TABLE_DENSITY.contentHeight, fontSize: TABLE_DENSITY.fontSize, lineHeight: TABLE_DENSITY.lineHeight,
+                textAlign: 'left', justifyContent: 'flex-start', '@media (pointer: coarse)': { minHeight: TABLE_DENSITY.touchHeight } }} onClick={() => open(item.variantId)}>
+                <span>
+                  <span style={{ display: 'block' }}>{stockItemName(item)}</span>
+                  <span style={{ display: 'block', fontSize: TABLE_DENSITY.secondarySize, color: 'var(--ink-3)' }}>{item.identity.sku}</span>
+                </span>
+              </Button>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: TABLE_DENSITY.fontSize, lineHeight: TABLE_DENSITY.lineHeight }}>{supply?.uncounted ? NOT_COUNTED : `Available ${supply?.available ?? 'Unavailable'}`} · Needed {supply?.needed ?? 'Unavailable'}
+                  {complete && !supply.uncounted && supply.short > 0 && ` · ${supply.short} short`}
                 </Typography>
-                {complete && [
-                  ...stockLines(item), ...belowZeroLines(item),
-                  ...(item.hasSupplier === false && (item.nextStep.main?.type === 'order' || item.nextStep.order) ? ['No supplier yet'] : []),
-                  ...(typeof item.forecast?.daysLeft === 'number' ? [daysLeftText(item.forecast.daysLeft)] : []),
-                ].map(line => (
-                  <Typography key={line} sx={{ fontSize: 13, color: 'var(--ink-3)' }}>{line}</Typography>
-                ))}
+                {/* Every further fact, on one wrapping line. */}
+                {complete && (
+                  <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 1.5 }}>
+                    {[
+                      ...stockLines(item), ...belowZeroLines(item),
+                      ...(item.nextStep.stillShort && item.nextStep.main && item.nextStep.main.type !== 'order' ? [`Still short ${item.nextStep.stillShort}`] : []),
+                      ...(item.hasSupplier === false && (item.nextStep.main?.type === 'order' || item.nextStep.order) ? ['No supplier yet'] : []),
+                      ...(typeof item.forecast?.daysLeft === 'number' ? [daysLeftText(item.forecast.daysLeft)] : []),
+                    ].map(line => (
+                      <Typography key={line} sx={{ fontSize: TABLE_DENSITY.secondarySize, lineHeight: TABLE_DENSITY.lineHeight, color: 'var(--ink-3)' }}>{line}</Typography>
+                    ))}
+                  </Box>
+                )}
               </Box>
               {complete && <StockActions item={item} part="row" onOpenItem={open} onRefused={() => void query.refetch()} />}
             </Box>
           );
         })}
+        </Box>
       </Box>
-      {result && pages > 1 && <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Button sx={button} disabled={result.page === 1} onClick={() => update('page', String(result.page - 1))}>Previous</Button>
-        <Typography>Page {result.page} of {pages}</Typography>
-        <Button sx={button} disabled={result.page >= pages} onClick={() => update('page', String(result.page + 1))}>Next</Button>
-      </Box>}
+      {result && !query.isError && (count(view) ?? 0) > result.limit && (
+        <ListPagination page={result.page} perPage={result.limit} total={count(view) ?? 0} noun="items"
+          onPage={next => { if (!stale) update('page', String(next)); }} />
+      )}
+        </Box>
+        </Box>
+      } />
+      </Box>
+      </Box>
       <VariantDetailModalHost stockOnly variantId={variantId} orderId={params.get('orderId') ?? undefined}
         treatmentKey={params.get('treatmentKey') ?? undefined} onClose={() => open('')} />
-      {has.exports && <ExportDrawer open={exporting} onClose={() => setExporting(false)} reportIds={['products']} />}
     </Box>
   );
 }

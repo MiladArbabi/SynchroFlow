@@ -483,6 +483,97 @@ it('rejects a 0277 delta when the rejection metadata already existed in the pre-
   )).toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
 });
 
+// MAP-05 P6-B C2, owner ratification 2026-12-30: 0301 may remove NOT NULL and the UTC default from shops.timezone, and nothing else.
+const SHOP_TIMEZONE_MIGRATION = '20270125120000_0301_shop_timezone_authority.js';
+
+/** Every protected table carries a policy, a constraint, a trigger, a grant and a column, so that a change of any of them shows. */
+function timezoneSnapshot(state: 'before' | 'after', edit: (tables: any[]) => void = () => {}): string {
+  const column = (attname: string, type: string, attnotnull: boolean, value: string | null) => ({
+    type, column: { attname, attnotnull, atthasdef: value !== null, attidentity: '', attgenerated: '', attacl: null }, default: value,
+  });
+  const tables: any[] = catalogBaseline().map((table) => ({
+    ...table, relowner: 10, relacl: '{sf_user=arwdDxt/sf_user,sf_app=arw/sf_user}', relrowsecurity: true, relforcerowsecurity: true,
+    policies: [{ polname: 'tenant_isolation', polqual: 'shop' }],
+    constraints: [{ name: `${table.relname}_pkey`, definition: 'PRIMARY KEY (id)' }],
+    triggers: [{ trigger: { tgname: `${table.relname}_guard`, tgenabled: 'O' }, function_body: 'BEGIN RETURN NEW; END' }],
+    columns: [column('id', 'bigint', true, null)],
+  }));
+  tables[3].columns.push(
+    state === 'before'
+      ? column('timezone', 'character varying(100)', true, "'UTC'::character varying")
+      : column('timezone', 'character varying(100)', false, null),
+    column('timezone_source', 'text', true, "'shopify'::text"),
+  );
+  edit(tables);
+  return JSON.stringify(tables);
+}
+const shopColumn = (tables: any[], name: string) => tables[3].columns.find((entry: any) => entry.column.attname === name);
+
+it('admits 0301 to remove NOT NULL and the UTC default from shops.timezone', () => {
+  expect(() => assertReconnectCatalogTransition(
+    SHOP_TIMEZONE_MIGRATION, timezoneSnapshot('before'), timezoneSnapshot('after'),
+  )).not.toThrow();
+});
+
+it.each<[string, (tables: any[]) => void]>([
+  ['NOT NULL is kept', (t) => { shopColumn(t, 'timezone').column.attnotnull = true; }],
+  ['the default is kept', (t) => { Object.assign(shopColumn(t, 'timezone'), { default: "'UTC'::character varying" }); shopColumn(t, 'timezone').column.atthasdef = true; }],
+  ['another default is set', (t) => { shopColumn(t, 'timezone').default = "'CET'::character varying"; }],
+  ['the type changes', (t) => { shopColumn(t, 'timezone').type = 'text'; }],
+  ['the column gets its own grant', (t) => { shopColumn(t, 'timezone').column.attacl = ['PUBLIC=r/sf_user']; }],
+  ['the column disappears', (t) => { t[3].columns = t[3].columns.filter((entry: any) => entry.column.attname !== 'timezone'); }],
+  ['timezone_source may be empty', (t) => { shopColumn(t, 'timezone_source').column.attnotnull = false; }],
+  ['shops gains a column', (t) => { t[3].columns.push({ column: { attname: 'extra' }, default: null, type: 'text' }); }],
+  ['row security is no longer forced', (t) => { t[3].relforcerowsecurity = false; }],
+  ['row security is switched off', (t) => { t[3].relrowsecurity = false; }],
+  ['the policy changes', (t) => { t[3].policies[0].polqual = 'true'; }],
+  ['the owner changes', (t) => { t[3].relowner = 99; }],
+  ['a grant is added', (t) => { t[3].relacl = '{PUBLIC=r/sf_user}'; }],
+  ['a constraint is dropped', (t) => { t[3].constraints = []; }],
+  ['a trigger is disabled', (t) => { t[3].triggers[0].trigger.tgenabled = 'D'; }],
+  ['a trigger function changes', (t) => { t[3].triggers[0].function_body = 'BEGIN RETURN OLD; END'; }],
+  ['integrations changes too', (t) => { t[0].columns[0].column.attnotnull = false; }],
+  ['the credentials table changes too', (t) => { t[1].relacl = null; }],
+  ['the installations table changes too', (t) => { t[2].triggers = []; }],
+  ['a protected table is missing', (t) => { t.pop(); }],
+])('refuses 0301 when %s', (_description, edit) => {
+  expect(() => assertReconnectCatalogTransition(
+    SHOP_TIMEZONE_MIGRATION, timezoneSnapshot('before'), timezoneSnapshot('after', edit),
+  )).toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+});
+
+it.each<[string, (tables: any[]) => void]>([
+  ['is already nullable', (t) => { shopColumn(t, 'timezone').column.attnotnull = false; }],
+  ['has another default', (t) => { shopColumn(t, 'timezone').default = "'CET'::character varying"; }],
+  ['has another type', (t) => { shopColumn(t, 'timezone').type = 'text'; }],
+])('refuses 0301 when the column before it %s', (_description, edit) => {
+  // The same edit on both sides where it would survive, so that only the starting point is wrong.
+  const after = (tables: any[]) => { shopColumn(tables, 'timezone').type = JSON.parse(timezoneSnapshot('before', edit))[3].columns[1].type; };
+  expect(() => assertReconnectCatalogTransition(
+    SHOP_TIMEZONE_MIGRATION, timezoneSnapshot('before', edit), timezoneSnapshot('after', after),
+  )).toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+});
+
+it.each([
+  '20270125120001_0301_shop_timezone_authority.js',
+  '20270126120000_0302_future_migration.js',
+  REJECTION_HEALTH_MIGRATION,
+])('does not admit the 0301 change for %s', (name) => {
+  expect(() => assertReconnectCatalogTransition(name, timezoneSnapshot('before'), timezoneSnapshot('after')))
+    .toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+});
+
+it('does not admit the way back, the change of 0277, or no change at all under the name of 0301', () => {
+  for (const [before, after] of [
+    [timezoneSnapshot('after'), timezoneSnapshot('before')],
+    [JSON.stringify(catalogBaseline()), rejectionHealthSnapshot()],
+    [timezoneSnapshot('before'), timezoneSnapshot('before')],
+    [timezoneSnapshot('after'), timezoneSnapshot('after')],
+  ]) {
+    expect(() => assertReconnectCatalogTransition(SHOP_TIMEZONE_MIGRATION, before, after)).toThrow('RECONNECT_SECURITY_BOUNDARY_CHANGED');
+  }
+});
+
 it('discovery and tenant settlement share one byte-identical eligibility predicate', () => {
   const migration = block(source0220, 'const RECOVERY_ELIGIBILITY = `', '\n`;\n');
   const repository = block(read(REPOSITORY), 'const RECOVERY_ELIGIBILITY = `', '\n`;\n');

@@ -43,7 +43,7 @@ The split is fundamental: **Analytics = owner; Display = floor.** Individual ope
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │ ROW 1 — Zone 1 — Today's Capacity (live, ignores date toggle)        │
-│ Pipeline strip · operators-on-shift · CPT countdown · on-track signal│
+│ Pipeline strip · operators-on-shift · carrier cutoff                 │
 ├─────────────────────────────────────┬───────────────────────────────┤
 │ ROW 2L (7 cols)                     │ ROW 2R (5 cols)               │
 │ Zone 2 — Operator Performance Board │ Zone 4 — Exception Intel       │
@@ -64,7 +64,7 @@ The split is fundamental: **Analytics = owner; Display = floor.** Individual ope
 
 - Dedicated stripped-down route, no authentication, token-bound, read-only
 - High-contrast theme, large type, readable from 5 metres
-- Capacity strip (operators-on-shift as a **count only**, no roster + CPT countdown + on-track signal) **pinned across all slots**
+- Capacity strip (operators-on-shift as a **count only**, no roster + carrier cutoff) **pinned across all slots**
 - 4-slot rotation, 20 seconds per slot, 80-second full cycle
 - No pause, no interaction, no cursor — dwell times equal and fixed
 - "Display safe" mode toggle (owner setting) suppresses sensitive data
@@ -73,7 +73,7 @@ The split is fundamental: **Analytics = owner; Display = floor.** Individual ope
 
 | # | Slot | Content | Owner-only data filtered? |
 |---|------|---------|---------------------------|
-| 1 | Team Performance | Team UPH (live, trailing 60min) · Required UPH (to next CPT) · Standard UPH (30d baseline) · Orders-shipped progress bar · CPT countdown · Colour signal on live vs required (green/amber/red) | ✅ No operator names |
+| 1 | Team Performance | Team UPH (live, trailing 60min) · Standard UPH (30d baseline) · Packed orders departed today and awaiting handover · Carrier cutoff | ✅ No operator names |
 | 2 | Pipeline Velocity | Horizontal stacked bar of stage time + receive-to-pickable + return-to-restock | — |
 | 3 | Exception Top-5 | SKU-only list, no operator attribution on display | ✅ SKUs only |
 | 4 | 3D Warehouse Map | IsometricCanvas reused with auto-orbit (1 rotation / 40s), live scan-pulse on bins, PROBLEM bins amber/red, no bin labels | ✅ Activity only, no names |
@@ -89,14 +89,13 @@ The split is fundamental: **Analytics = owner; Display = floor.** Individual ope
 - Pipeline mini-visualisation: Released → Picking → Packing → Ship-ready → Shipped (counts at each stage)
 - Operators-on-shift: count + small avatars (owner page); count only (display)
 - CPT countdown: `1h 47m to 4:00pm cutoff`
-- On-track signal: green / amber / red light + label
 
 **Computation:**
 
 - Pipeline counts: live from `order_warehouse_status`
 - On-shift count: operators with active scheduled hours covering current time, intersected with active sessions
-- CPT countdown: shop CPT − `now()`
-- On-track: required UPH derived from `(unfulfilled_orders × avg_units_per_order) / (operators_on_shift × hours_to_cpt)`; compared to trailing-hour live UPH
+- Carrier cutoff: `readCarrierCutoff` in the shop's timezone: upcoming, passed, not set or unknown
+- No on-track judgement (map contract v1.47, PB-4)
 
 **Refresh:** every 60 seconds (live tier, distinct from date-range zones)
 
@@ -185,14 +184,16 @@ Example: *"This week you shipped 312 orders at £1.42 cost-per-order, down from 
 
 ## 5. Required UPH & CPT Model
 
+> **Changed by map contract v1.47 (PB-1 to PB-7, 2026-12-30): required UPH and the on-track signal are not shown.** The formula below is kept as history; its inputs do not measure the work left to pick. The fields stay in the API as null.
+
 ### 5.1 CPT (Carrier Pickup Time)
 
 **v1 scope:** single per-shop CPT.
 
 - New field: `shop_operational_settings.daily_cpt_local` (TIME, e.g. `16:00`)
 - New field: `shop_operational_settings.daily_cpt_timezone` (already on shop)
-- Owner sets in Shop Settings (new section: "Carrier cutoff")
-- Drives Zone 1 countdown and required-UPH calculation
+- Owner or admin sets it in Settings, Carriers, from Core (`GET/PATCH /api/v1/settings/shop/carrier-cutoff`)
+- Drives the Zone 1 countdown
 - Drives Display slot 1 (Team Performance)
 
 **Data model future-proofing:** if/when per-carrier CPTs are added, a new `shop_carrier_cutoffs` table will be created; the single `daily_cpt_local` becomes the "default" cutoff. No migration cost to current shape.
@@ -895,7 +896,7 @@ flow.stages = {
 
 - `flow` is computed by a new service function, inside the live request's tenant transaction.
 - `getLiveCapacity` is not modified. The Floor Display payload (`GET /analytics/display`) and the composite's `live` object stay key-identical.
-- These existing fields keep their keys and meanings: `pipeline`, `shipped_today`, `active_operators`, `live_uph`, `required_uph`, `standard_uph`, `on_track`, `unfulfilled_orders`.
+- These existing fields keep their keys and meanings: `pipeline`, `shipped_today`, `active_operators`, `live_uph`, `required_uph`, `standard_uph`, `on_track`, `unfulfilled_orders`. From map contract v1.47, `required_uph` and `on_track` are always null. v1.48 adds `carrier_cutoff` (with its state) and `awaiting_handover`; `shipped_today`, `shipped_via_wms`, `shipped_via_legacy` and `operators_on_shift` are null when the shop's timezone cannot be read. The Pace card shows `shipped_via_wms` as "Orders departed today (packed in LaSyncro)", beside the all-channel figure.
 
 **`GET /api/v1/wms/analytics?days=`** gains four top-level blocks:
 

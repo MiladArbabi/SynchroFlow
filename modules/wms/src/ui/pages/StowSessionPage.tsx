@@ -148,7 +148,7 @@ export interface StowSessionPageProps {
   onFetchTasks: () => Promise<WmsStowTask[]>;
   onResolveLocation: (scannedValue: string) => Promise<{ location_code: string } | null>;
   /** May resolve with advice about the chosen bin; the bin is active either way. */
-  onAssignLocation: (taskId: string, locationCode: string) => Promise<void | StowLocationAdvice>;
+  onAssignLocation: (taskId: string, locationCode: string) => Promise<StowLocationAdvice | undefined>;
   onClaimTask: (taskId: string) => Promise<void>;
   onResolveBarcode: (scannedValue: string) => Promise<BarcodeResolveResult | null>;
   onQuarantineStow?: (taskId: string, lsu: string, bin: string, eventId: string) => Promise<WmsStowConfirmResult>;

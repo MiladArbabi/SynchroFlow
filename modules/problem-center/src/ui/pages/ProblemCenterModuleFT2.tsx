@@ -22,8 +22,8 @@ import {
   type ChangeEvent, type KeyboardEvent, type ReactNode,
 } from 'react';
 import { Box, useMediaQuery } from '@mui/material';
-import { ArrowRight, Check, Search } from 'lucide-react';
-import { ActionButton, FilterChipGroup, ModuleErrorBoundary, ModuleLoadingSkeleton } from '@lasyncro/shared/ui';
+import { ArrowRight, Check } from 'lucide-react';
+import { ActionButton, FilterChipGroup, ListSearchField, ModuleErrorBoundary, ModuleLoadingSkeleton } from '@lasyncro/shared/ui';
 import {
   PACK_PROBLEM_LABEL,
   STAGES,
@@ -52,6 +52,7 @@ import {
   type StageKey,
   type StatusFilter,
 } from './problemCenterModel.js';
+import { CARD_RADIUS, PAGE_FRAME, PAGE_TITLE } from '@lasyncro/shared/ui/pageFrame';
 
 export type { ProblemTask, PackDecisionItem, PackDecisionCopy, RecoverySync, PackCycle, PackCycleLine, PackCycleRegistration, ShippingProblem } from './problemCenterModel.js';
 export { lineName, packOrderRef, PACK_PROBLEM_LABEL } from './problemCenterModel.js';
@@ -120,6 +121,8 @@ export type ProblemCenterModuleFT2Props = {
    * is told when it has been consumed so the URL can be cleaned up.
    */
   requestedKey?: string | null;
+  /** D4-C — a link to the resolved list opens on it. */
+  initialStatus?: 'open' | 'resolved';
   onRequestedKeyConsumed?: () => void;
   /** SF-PACK-UX-1337 (C): optional shortcut from the resolution notice into Pack (never required). */
   onReturnToPack?: (batchId: string) => void;
@@ -138,7 +141,7 @@ export type ProblemCenterModuleFT2Props = {
    * Existing writeback resolution (POST /wms/orders/:id/shopify-writeback/:attemptId/resolve).
    * Resolves to the operator notice for the outcome the host received.
    */
-  onResolveShipping?: (problem: ShippingProblem, action: 'reconcile' | 'acknowledge', note: string) => Promise<string | void>;
+  onResolveShipping?: (problem: ShippingProblem, action: 'authorize_resend' | 'reconcile' | 'acknowledge', note: string) => Promise<string | void>;
   /** Open the existing surface that resolves the condition. */
   onOpenShipping?: (target: 'handover' | 'outbound', problem: ShippingProblem) => void;
 };
@@ -181,7 +184,7 @@ const CONTROL = {
   boxSizing: 'border-box', '&:focus-visible': FOCUS_RING,
 } as const;
 const VISUALLY_HIDDEN = {
-  position: 'absolute', top: 0, left: 0, width: 1, height: 1, p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
+  position: 'absolute', top: 0, left: 0, width: '1px', height: '1px', p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
 } as const;
 const STALE_AGE_MS = 8 * 3_600_000;
 
@@ -195,6 +198,9 @@ const sameAction = (a: ItemAction, b: ItemAction) => {
   if (a.kind === 'shipping_open' && b.kind === 'shipping_open') return a.target === b.target;
   return false;
 };
+
+const memberStatus = (m: QueueItem) =>
+  m.bucket === 'resolved' ? 'Settled' : m.state === 'investigating' ? 'Investigating' : m.state === 'transferred' ? 'With count' : 'Open';
 
 function StateChip({ item }: { item: QueueItem }) {
   const tone = TONE[item.bucket];
@@ -312,7 +318,7 @@ function timeline(item: QueueItem, now: number): { text: string; t: string }[] {
     events.push({
       text: item.state === 'recovered'
         ? `Stow confirmed · +1 credited at ${t.recovery_stow_location_code ?? 'storage'}`
-        : resolutionLabel(t.resolution_action),
+        : item.state === 'transferred' ? STATE_LABEL.transferred : resolutionLabel(t.resolution_action),
       at: t.resolved_at,
     });
   }
@@ -325,7 +331,7 @@ function ProblemCenterModuleFT2Inner({
   data, settlementRecovery, settlementSuspended=false, isLoading, isError, isRefreshing = false, updatedAt, onResolve, onRefresh, canResolve = false, canDecideLoss = false,
   currentUserId = null, packDecisions, onPackDecision, packDecisionCopy, onOpenStowTask, onCountReview,
   packCycles, renderPackCycleDetail, selectionLocked = false, onStartShortageRecovery, onReturnToPack,
-  requestedKey = null, onRequestedKeyConsumed,
+  requestedKey = null, onRequestedKeyConsumed, initialStatus = 'open',
   viewState, onViewStateChange,
   shippingProblems, canResolveShipping = false, shippingIsError = false, shippingIsFetching = false,
   onRetryShipping, onResolveShipping, onOpenShipping,
@@ -333,7 +339,7 @@ function ProblemCenterModuleFT2Inner({
   const [custodySelection,setCustodySelection] = useState<CustodyItem|null>(null);
   const currentCustodySelection=data?.custody?.find(item=>item.kind===custodySelection?.kind&&item.id===custodySelection?.id&&item.lasyncro_unit_id===custodySelection?.lasyncro_unit_id&&item.problem_bin_location===custodySelection?.problem_bin_location)??null;
   const split = useMediaQuery('(min-width:900px)', { noSsr: true });
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [filters, setFilters] = useState<Filters>({ ...EMPTY_FILTERS, status: initialStatus });
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const restoredView = useRef<typeof viewState>(undefined);
   useEffect(() => {
@@ -561,13 +567,15 @@ function ProblemCenterModuleFT2Inner({
   // while it is really present and selectable — a stale link never hijacks the
   // queue, and never suppresses the normal selection.
   const requestedRef = useRef<string | null>(null);
+  // D4-B: which obligation of a shared source exception is being worked.
+  const [memberKey, setMemberKey] = useState<string | null>(null);
   useEffect(() => {
     if (!requestedKey || requestedRef.current === requestedKey) return;
-    const target = visible.find((i) => i.key === requestedKey && selectable(i));
+    const target = visible.find((i) => (i.key === requestedKey || i.members?.some((m) => m.key === requestedKey)) && selectable(i));
     if (!target && (!hasData || (requestedKey.startsWith('shipping:') && shippingProblems === undefined)))
       return; // the targeted source has not loaded yet
     requestedRef.current = requestedKey;
-    if (target) setSelectedKey(target.key);
+    if (target) { setSelectedKey(target.key); setMemberKey(requestedKey); }
     onRequestedKeyConsumed?.();
   }, [requestedKey, visible, selectable, hasData, shippingProblems, onRequestedKeyConsumed]);
 
@@ -575,7 +583,7 @@ function ProblemCenterModuleFT2Inner({
     if (selectedKey !== null) return;
     if (requestedKey) {
       if (requestedRef.current !== requestedKey) return;
-      if (visible.some((i) => i.key === requestedKey && selectable(i))) return;
+      if (visible.some((i) => (i.key === requestedKey || i.members?.some((m) => m.key === requestedKey)) && selectable(i))) return;
     }
     const first = visible.find(selectable);
     if (first) setSelectedKey(first.key);
@@ -617,7 +625,7 @@ function ProblemCenterModuleFT2Inner({
   const execute = useCallback(async (item: QueueItem, action: ItemAction) => {
     if (actionInFlight.current) return;
     // Never submit an action that is not offered on a visible item of the CURRENT projection.
-    const live = visibleRef.current.find((i) => i.key === item.key);
+    const live = visibleRef.current.flatMap((i) => i.members ?? [i]).find((i) => i.key === item.key);
     if (!live || !live.actions.some((a) => sameAction(a, action))) return;
     if (action.kind === 'open_stow') { onOpenStowTask?.(action.stowTaskId); return; }
     if (action.kind === 'shipping_open') { onOpenShipping?.(action.target, item.shipping!); return; }
@@ -741,12 +749,16 @@ function ProblemCenterModuleFT2Inner({
   // confirmation closes it.
   useEffect(() => {
     if (!confirm || pending) return;
-    const live = visible.find((i) => i.key === confirm.key);
+    const live = visible.flatMap((i) => i.members ?? [i]).find((i) => i.key === confirm.key);
     if (!live || !live.actions.some((a) => sameAction(a, confirm.action))) setConfirm(null);
   }, [visible, confirm, pending]);
 
   // ── Detail panel ──────────────────────────────────────────────────────────
-  const renderDetail = (item: QueueItem) => {
+  const renderDetail = (listing: QueueItem) => {
+    const item = listing.members
+      ? listing.members.find((m) => m.key === memberKey)
+        ?? listing.members.find((m) => m.bucket !== 'resolved') ?? listing.members[0]
+      : listing;
     const inv = item.inventory;
     const isPending = pending === item.key;
     const error = errors[item.key];
@@ -762,6 +774,8 @@ function ProblemCenterModuleFT2Inner({
         ? null
         : (item.state === 'awaiting_stow' || item.state === 'stow_in_progress') && t
         ? `Waiting on an operator to scan ${t.lasyncro_unit_id} into an eligible storage bin. Inventory credits on the confirmed scan, not before.`
+        : item.state === 'transferred'
+          ? 'The missing stock was handed to a count. This is finished only when that count is committed.'
         : item.state === 'awaiting_receive_close'
           ? 'Recovery decisions become available after the Receive closes. The unit stays held in the problem bin and is not in inventory until then.'
         : t && reviewWithoutBins(t)
@@ -795,6 +809,22 @@ function ProblemCenterModuleFT2Inner({
               {[item.sku, item.task ? shortId(item.task.problem_task_id) : null, item.type].filter(Boolean).join(' · ')}
             </Box>
           </Box>
+
+          {listing.members && (
+            <Section label={`Same exception · ${listing.members.length} to settle one by one`}>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                {listing.members.map((m) => (
+                  <Box
+                    component="button" type="button" key={m.key} aria-pressed={m.key === item.key}
+                    onClick={() => { setMemberKey(m.key); setConfirm(null); setNote(''); }}
+                    sx={{ ...CONTROL, height: 'auto', minHeight: 34, maxWidth: '100%', px: 1.25, py: 0.5, cursor: 'pointer', textAlign: 'left', overflowWrap: 'anywhere', color: 'var(--ink)', bgcolor: m.key === item.key ? 'var(--bg-2)' : 'transparent', borderColor: m.key === item.key ? 'var(--accent)' : undefined }}
+                  >
+                    {m.task!.lasyncro_unit_id ?? shortId(m.task!.problem_task_id)} · {memberStatus(m)}
+                  </Box>
+                ))}
+              </Box>
+            </Section>
+          )}
 
           {t?.registered_problem_bin_location && (
             <Alert severity="info">Registered Problem Bin: {t.registered_problem_bin_location}</Alert>
@@ -948,7 +978,7 @@ function ProblemCenterModuleFT2Inner({
   // ── Layout ────────────────────────────────────────────────────────────────
   const panel = {
     minHeight: 0, display: 'flex', flexDirection: 'column', border: '1px solid var(--rule)',
-    borderRadius: '12px', bgcolor: 'var(--surface)', overflow: 'hidden',
+    borderRadius: CARD_RADIUS, bgcolor: 'var(--surface)', overflow: 'hidden',
   } as const;
 
   return (
@@ -957,7 +987,7 @@ function ProblemCenterModuleFT2Inner({
       data-layout={split ? 'split' : 'stacked'}
       sx={{
         flex: split ? 1 : 'none', height: split ? '100%' : 'auto', minHeight: split ? 0 : '100%', display: 'flex', flexDirection: 'column',
-        gap: 1.75, px: { xs: 2, md: 3 }, pt: 2.25, pb: 2.5, bgcolor: 'var(--bg)', color: 'var(--ink)',
+        gap: 1.75, ...PAGE_FRAME, bgcolor: 'var(--bg)', color: 'var(--ink)',
         overflow: split ? 'hidden' : 'visible', boxSizing: 'border-box',
       }}
     >
@@ -979,21 +1009,12 @@ function ProblemCenterModuleFT2Inner({
       }}>Investigate and settle {item.lasyncro_unit_id??item.product_title??'counted stock'}</Button>}</Box>)}</Box>}
       {/* ── HEADER + FILTERS ─────────────────────────────────────── */}
       <Box sx={{ flex: 'none', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '12px 16px' }}>
-        <Box component="h1" sx={{ flex: 1, minWidth: 180, m: 0, fontSize: 24, fontWeight: 600, lineHeight: 1.1, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
+        <Box component="h1" sx={{ ...PAGE_TITLE, flex: 1, minWidth: 180 }}>
           Problem Center
         </Box>
         <Box role="search" sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
-          <Box sx={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-            <Search size={14} aria-hidden style={{ position: 'absolute', left: 11, color: 'var(--ink-4)' }} />
-            <Box
-              component="input"
-              type="search"
-              aria-label="Search exceptions"
-              placeholder="Search order, SKU, unit, bin"
-              value={filters.q}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => setFilters((f) => ({ ...f, q: e.target.value }))}
-              sx={{ ...CONTROL, width: 200, pl: '32px', pr: 1.5, fontWeight: 400, color: 'var(--ink)' }}
-            />
+          <Box sx={{ width: 240, maxWidth: '100%' }}>
+            <ListSearchField fill label="Search exceptions" placeholder="Search order, SKU, unit, bin" value={filters.q} onChange={(q) => setFilters((f) => ({ ...f, q }))} />
           </Box>
           <Box
             component="button"

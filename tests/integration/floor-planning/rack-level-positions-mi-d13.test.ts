@@ -14,6 +14,7 @@ import { createApp } from 'api-src/bootstrap/express';
 import { systemTransaction, setTenantContext, withTenant } from '@lasyncro/backend-core/db.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
 import { resolveLocationIdentity } from 'api-src/services/wms/locationIdentity.service';
+import { getDisplayZones } from 'api-src/services/wms/wmsAnalytics.service';
 import { issueTestToken } from '../../unit/helpers/auth';
 import * as migration0268 from '../../../apps/backend/migrations/20261224120000_0268_addressable_rack_levels';
 
@@ -128,6 +129,24 @@ describe('MI-D14/D15 — addressable levels reuse the location hierarchy', () =>
     expect(grid.body.locations.find((z: any) => z.location_code === 'RACK-L1').rack_level).toBe(1);
     expect(zones.find((z) => z.location_code === 'RACK-L1').rack_level).toBe(1);
     expect(zones.find((z) => z.location_code === 'RACK').rack_level).toBeNull();
+  });
+
+  it('the grid read model returns the saved dock opening, like the layout (MAP-05 G5)', async () => {
+    const f = await fixture();
+    const faces = { 'SHIP-E': 'east', 'SHIP-NONE': 'none', 'SHIP-AUTO': null } as const;
+    for (const [location_code, dock_face] of Object.entries(faces)) {
+      expect((await post(f, { location_code, type: 'bin', parent_location_code: 'ROOT', zone_type: 'ship', dock_face })).status).toBe(201);
+    }
+    // A new dock starts without an opening; Auto is set by an edit.
+    expect((await patch(f, 'SHIP-AUTO', { dock_face: null })).status).toBe(200);
+    const read = async (path: string, key: string) => {
+      const r = await request(app).get('/api/v1/floor-planning/' + path).set('Authorization', `Bearer ${f.token}`);
+      return Object.fromEntries(r.body[key].filter((z: any) => z.location_code in faces).map((z: any) => [z.location_code, z.dock_face]));
+    };
+    expect(await read('layout', 'zones')).toEqual(faces);
+    expect(await read('grid', 'locations')).toEqual(faces);
+    const display = await withTenant(f.shopId, trx => getDisplayZones(f.shopId, trx));
+    expect(Object.fromEntries(display.filter((z: any) => z.location_code in faces).map((z: any) => [z.location_code, z.dock_face]))).toEqual(faces);
   });
 
   it('a nested child without rack_level stays a non-level position (individual levels remain optional)', async () => {

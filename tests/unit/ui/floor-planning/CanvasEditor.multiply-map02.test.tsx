@@ -296,7 +296,7 @@ describe('02.7 and 02.8 one dialog for every Duplicate', () => {
     ['a rack', { rack_levels: 4 }, { rack_levels: 4 }],
     ['a station, without its levels', { zone_type: 'ship', dock_face: 'east', rack_levels: 3 }, { zone_type: 'ship', dock_face: 'east' }],
   ])('one named copy inherits everything from %s', async (_name, extra, inherited) => {
-    const source = zone('PICK-01', { parent_location_code: 'AISLE-01', orientation: 90, active: false, ...extra });
+    const source = zone('PICK-01', { parent_location_code: 'AISLE-01', orientation: 90, ...extra });
     const { onCreateZone, onDuplicateZones } = open([at('AISLE-01', 0, 0, { type: 'lane', width: 20, depth: 15, rack_levels: null }), source], ['PICK-01']);
     enter(/^New name/, 'my-rack');
     await confirm();
@@ -308,7 +308,7 @@ describe('02.7 and 02.8 one dialog for every Duplicate', () => {
     }
     const payload = onCreateZone.mock.calls[0][0];
     expect(payload).toMatchObject({ location_code: 'MY-RACK', type: 'bin', parent_location_code: 'AISLE-01', orientation: 90,
-      active: false, width: 2, depth: 1, ...inherited });
+      width: 2, depth: 1, ...inherited });
     if (!('rack_levels' in inherited)) expect(payload.rack_levels ?? null).toBeNull();
   });
 

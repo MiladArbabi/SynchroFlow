@@ -17,15 +17,15 @@ it('selecting an aisle lists its locations with their stock, and keeps unknown a
   const { container } = render(<FloorPlanningModuleFT2 {...({ data: { zones, product_barcodes: [] }, gridLocations: zones, gridOccupancy: {}, inventoryInspection, isLoading: false, isError: false, onRefresh: jest.fn() } as any)} />);
   fireEvent.click(container.querySelector('[data-location-code="AISLE-01"] polygon')!);
   const rail = within(screen.getByRole('complementary', { name: 'Location AISLE-01' }));
-  for (const [label, value] of [['On hand', '9 units'], ['Available', '7'], ['Reserved', '2'], ['Locations', '2 · 1 unknown']]) expect(rail.getByText(label).parentElement).toHaveTextContent(value);
+  for (const [label, value] of [['On hand', '9 units recorded'], ['Available', '7 units recorded'], ['Reserved', '2 units recorded'], ['Locations', '2 · 1 without a stock record']]) expect(rail.getByText(label).parentElement).toHaveTextContent(value);
   const list = within(rail.getByRole('list', { name: 'Locations inside' }));
   expect(list.getByText('PICK-01').closest('li')).toHaveTextContent('9');
-  expect(list.getByText('PICK-02').closest('li')).toHaveTextContent('Unknown');
+  expect(list.getByText('PICK-02').closest('li')).toHaveTextContent('No stock record');
   expect(container.querySelector('[data-testid="isometric-pulse-card"]')).toBeNull();
 });
 it('previews every aisle on hover, also one without locations', () => {
   const pulses = floorPlanningHoverPulses(zones, inventoryInspection, { selectedCode: null, query: null });
-  expect(pulses['AISLE-01'].rows).toEqual([{ label: 'Locations', value: '2 · 1 unknown' }, { label: 'On hand', value: '9' }, { label: 'Available', value: '7' }]);
+  expect(pulses['AISLE-01'].rows).toEqual([{ label: 'Locations', value: '2 · 1 without a stock record' }, { label: 'On hand', value: '9 units recorded' }, { label: 'Available', value: '7 units recorded' }]);
   expect(pulses['AISLE-02'].rows).toEqual([{ label: 'Locations', value: 'None assigned' }]);
 });
 

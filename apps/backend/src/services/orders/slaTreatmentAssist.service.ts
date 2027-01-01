@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { fulfillmentSlaSeconds } from '@lasyncro/shared/contracts/fulfillment-sla';
-import { hoursUntilCpt } from '../shop/shopClock.service.js';
+import { readCarrierCutoff } from '../shop/shopClock.service.js';
 import { currentPaidAgeSeconds, currentSlaState, type SlaOrderClock } from './fulfillmentSla.service.js';
 
 type Time = string | Date | null;
@@ -16,19 +16,9 @@ export function assessSlaTreatment(input: Input) {
   const state = currentSlaState(age, input.fulfillmentSlaHours, input.fulfillmentStatus);
   const terminal = input.fulfillmentStatus === 'fulfilled' || input.fulfillmentStatus === 'cancelled';
   const urgent = state === 'approaching' || state === 'breached';
-  let cptState: 'not_configured' | 'before_cutoff' | 'cutoff_reached' | 'unknown' = 'not_configured';
-  let hoursRemaining: number | null = null;
-  if (input.cptLocal != null) {
-    cptState = 'unknown';
-    const validTime = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(input.cptLocal);
-    try {
-      if (validTime && input.timezone) {
-        new Intl.DateTimeFormat('en', { timeZone: input.timezone }).format(now);
-        hoursRemaining = hoursUntilCpt(input.cptLocal, input.timezone, now);
-        cptState = hoursRemaining == null ? 'cutoff_reached' : 'before_cutoff';
-      }
-    } catch { /* Unknown timezone must not silently imply a UTC pickup. */ }
-  }
+  const cutoff = readCarrierCutoff(input.cptLocal, input.timezone, now);
+  const cptState = ({ unset: 'not_configured', upcoming: 'before_cutoff', passed: 'cutoff_reached', unknown: 'unknown' } as const)[cutoff.state];
+  const hoursRemaining = cutoff.minutes_left == null ? null : cutoff.minutes_left / 60;
   let assessment: Assessment | null = null;
   let evidenceIssue: string | null = null;
   let stageStartedAt: Time = null;

@@ -1,17 +1,19 @@
 /** PLAN-ACCESS-01 B2 — Order Flow says which orders did not start because no free orders are left. */
 import React from 'react';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { renderWithProviders } from 'test-utils';
 import OrderFlowPage from 'pages/ft2-pages/OrderFlowPage';
 
 const mockRelease = jest.fn();
+const mockConstrainedParams = jest.fn();
+let mockBlockedRows: object[] = [];
 const mockMutation = () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false, isError: false });
 const mockOrder = { lasyncro_order_id: 'order-1', external_order_id: '1001', external_order_name: '#1001', order_created_at: '2026-12-01T00:00:00.000Z',
   currency: 'USD', total_price: '10.00', line_item_count: 1, unit_count: 1, is_priority_flagged: false, status: 'pending' };
 
 jest.mock('pages/orders/useConstrainedOrders', () => ({
   getAgeLabel: () => '', getBlockerReason: () => '', getConstraintLabel: () => '',
-  useConstrainedOrders: () => ({ data: { data: [] }, isLoading: false, isError: false }),
+  useConstrainedOrders: (params: { limit?: number }) => { mockConstrainedParams(params); return { data: { data: mockBlockedRows }, isLoading: false, isError: false }; },
 }));
 jest.mock('pages/wms/useOrderPool', () => ({
   useOrderPool: () => ({ data: { orders: [mockOrder], eligible_order_count: 1, max_batch_line_items: 50 }, isLoading: false, isError: false }),
@@ -22,7 +24,8 @@ jest.mock('pages/wms/usePickBatches', () => ({ usePickBatches: () => ({ data: { 
 jest.mock('pages/wms/useWmsOperators', () => ({ useWmsOperators: () => ({ data: { operators: [] } }) }));
 jest.mock('pages/wms/useWmsAnalytics', () => ({ useLiveCapacity: () => ({ data: undefined }) }));
 jest.mock('hooks/useSpotlight', () => ({ useSpotlight: () => ({ isDismissed: true, isLoading: false, dismiss: jest.fn() }) }));
-jest.mock('@lasyncro/shared/ui', () => ({ EntityDetailModal: () => null, SpotlightCoachMark: () => null }));
+jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui'), EntityDetailModal: () => null, SpotlightCoachMark: () => null, MetricGrid: () => null }));
 jest.mock('pages/orders/OrderDetailModalBody', () => ({ OrderDetailModalBody: () => null }));
 jest.mock('pages/ft2-pages/BatchDetailModalBody', () => ({ BatchDetailModalBody: () => null }));
 
@@ -65,4 +68,26 @@ it('a pool row names one SKU and one unit in the singular, under its own heading
   expect(row).not.toHaveTextContent(/1 SKUs|1 units/);
   // Headings and rows share one column template at every width.
   expect(getComputedStyle(screen.getByTestId('pool-head')).gridTemplateColumns).toBe(getComputedStyle(row).gridTemplateColumns);
+});
+
+// MAP-05 P3: the map opens Order Flow on the list it counted.
+describe('station destinations', () => {
+  const blocked = (order_id: string) => ({ order_id, constraint_type: 'inventory', block_type: null, other_blocker_types: [], external_order_id: order_id,
+    external_order_name: `#${order_id}`, order_created_at: '2026-12-01T00:00:00.000Z', revenue: 10, currency: 'USD', recommended_action: null });
+  afterEach(() => { mockBlockedRows = []; });
+
+  it.each(['blocked', 'pool'])('?lane=%s opens that lane', async (lane) => {
+    mockBlockedRows = [blocked('2001')];
+    renderWithProviders(<OrderFlowPage />, { routerProps: { initialEntries: [`/orders/flow?lane=${lane}`] } });
+    const lanes = await screen.findByRole('group', { name: 'Order Flow lanes' });
+    expect(within(lanes).getByRole('button', { pressed: true })).toHaveTextContent(lane === 'blocked' ? 'Blocked' : 'Order Pool');
+  });
+
+  it('asks for as many blocked rows as the map and counts each order once', async () => {
+    mockBlockedRows = [blocked('2001'), blocked('2001'), blocked('2002')];
+    renderWithProviders(<OrderFlowPage />);
+    // Two orders from three rows.
+    expect(await screen.findByText(/^\s*·\s*2$/)).toBeInTheDocument();
+    expect(mockConstrainedParams).toHaveBeenCalledWith(expect.objectContaining({ limit: 100 }));
+  });
 });

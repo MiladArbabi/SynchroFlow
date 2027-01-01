@@ -229,3 +229,19 @@ describe('INV-02 T21 — one window, and back to the same place', () => {
     for (const other of ['/inventory/items?filter=low-stock', '/inventory/items?variant=v1&filter=low-stock', '/orders/flow?variant=v1']) expect(itemPanelVariantId(other)).toBeNull();
   });
 });
+
+describe('Release D, D6 — not counted yet', () => {
+  const record = { type: 'opening_count', warning: false };
+  it('shows no zero and no shortage; Count opens the opening count', async () => {
+    stock = () => ({ item: item({ supply: { uncounted: true }, stockRecord: record, nextStep: { main: record, order: { quantity: null }, stillShort: null, waiting: null } }) });
+    show(<VariantDetailModalHost stockOnly variantId="v1" onClose={noop} />);
+    const region = await stockRegion();
+    expect(region.getByText('Available').nextElementSibling).toHaveTextContent('Not counted yet');
+    expect(region.queryByText(/short/)).toBeNull();
+    expect(region.queryByText(/Out of stock/)).toBeNull();
+    expect(region.getByRole('button', { name: 'Order' })).toBeVisible();
+    expect(region.getAllByRole('button', { name: 'Count' })).toHaveLength(1);
+    fireEvent.click(region.getByRole('button', { name: 'Count' }));
+    expect(at).toBe('/warehouse/operations');
+  });
+});

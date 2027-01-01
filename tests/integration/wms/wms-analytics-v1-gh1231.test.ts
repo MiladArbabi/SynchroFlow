@@ -74,6 +74,7 @@ const FLOW_STATUSES = ['awaiting_pick', 'picking', 'picked', 'packing', 'packed'
 const LEGACY_LIVE_KEYS = [
   'pipeline', 'operators_on_shift', 'active_operators', 'cpt_local', 'hours_to_cpt', 'live_uph', 'required_uph',
   'standard_uph', 'on_track', 'shipped_today', 'shipped_via_wms', 'shipped_via_legacy', 'unfulfilled_orders',
+  'carrier_cutoff', 'awaiting_handover', // map contract v1.48
 ];
 const LEGACY_COMPOSITE_KEYS = ['live', 'operators', 'pipeline', 'exceptions', 'cost', 'aging_wip', 'throughput_trend', 'exception_trend', 'days'];
 const V1_COMPOSITE_KEYS = ['window', 'pace', 'problems', 'team_activity'];
@@ -1062,7 +1063,7 @@ describe('GH-1231 A3 — live Flow status ages under clock skew and future-dated
     expect(blocks.flow).toEqual({ status: 'unavailable' });
     expect(blocks.summary).toEqual({
       status: 'ready',
-      data: { shipped_today: body.shipped_today, cpt_local: body.cpt_local, hours_to_cpt: body.hours_to_cpt, active_operators: body.active_operators },
+      data: { shipped_today: body.shipped_today, departed_today: body.shipped_via_wms, carrier_cutoff: body.carrier_cutoff, cpt_local: body.cpt_local, hours_to_cpt: body.hours_to_cpt, active_operators: body.active_operators },
       updatedAt: 1,
     });
   });

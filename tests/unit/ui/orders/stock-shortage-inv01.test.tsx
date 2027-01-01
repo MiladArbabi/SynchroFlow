@@ -164,3 +164,27 @@ it.each([
 ])('stock status %s reads %s', (waiting, line) => {
   expect(stockLines(item({ nextStep: { waiting } }) as unknown as StockFacts)[0]).toBe(line);
 });
+
+describe('Release D, D6 — stock is not counted yet', () => {
+  it('says so instead of 0, puts Count first and keeps Order', () => {
+    const record = { type: 'opening_count', warning: false };
+    const footer = show({ supply: { uncounted: true }, stockRecord: record,
+      nextStep: { main: record, order: { quantity: null }, stillShort: null } });
+    expect(screen.getByTestId('inv-assist-available-v1')).toHaveTextContent('Not counted yet');
+    expect(screen.queryByTestId('inv-assist-short-v1')).toBeNull();
+    expect(screen.queryByText('Out of Stock')).toBeNull();
+    expect(footer.getAllByRole('button').map((b) => b.textContent)).toEqual(['Count', 'Order']);
+    fireEvent.click(footer.getByRole('button', { name: 'Count' }));
+    expect(mockNavigate).toHaveBeenCalledWith('/warehouse/operations');
+    fireEvent.click(footer.getByRole('button', { name: 'Order' }));
+    expect(mockNavigate).toHaveBeenLastCalledWith(expect.stringContaining('action=create-po'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(expect.not.stringContaining('qty='));
+  });
+
+  it('a counted zero still says 0 and out of stock', () => {
+    show();
+    expect(screen.getByTestId('inv-assist-available-v1')).toHaveTextContent('0');
+    expect(screen.queryByText('Not counted yet')).toBeNull();
+    expect(screen.getByText('Out of Stock')).toBeVisible();
+  });
+});

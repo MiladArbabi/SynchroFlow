@@ -545,7 +545,7 @@ describe('GH-1231 V1 — live blocks (flow + summary)', () => {
     expect(r.flow).toEqual({ status: 'ready', data: data.flow, updatedAt: 77 });
     expect(r.summary).toEqual({
       status: 'ready',
-      data: { shipped_today: 5, cpt_local: '16:00:00', hours_to_cpt: 1.5, active_operators: 2 },
+      data: { shipped_today: 5, departed_today: 0, cpt_local: '16:00:00', hours_to_cpt: 1.5, active_operators: 2 },
       updatedAt: 77,
     });
   });
@@ -576,7 +576,7 @@ describe('GH-1231 V1 — live blocks (flow + summary)', () => {
     expect(r.flow).toEqual({ status: 'unavailable' });
     expect(r.summary).toEqual({
       status: 'ready',
-      data: { shipped_today: 5, cpt_local: null, hours_to_cpt: null, active_operators: 0 },
+      data: { shipped_today: 5, departed_today: 0, cpt_local: null, hours_to_cpt: null, active_operators: 0 },
       updatedAt: 4,
     });
   });

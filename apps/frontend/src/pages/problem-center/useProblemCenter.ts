@@ -22,6 +22,11 @@ type RawProblemTask = Omit<ProblemTask, 'prob_label' | 'lasyncro_variant_id'> & 
   /** SAFETY-015 projection fields (declared here as well as on ProblemTask). */
   variant_sync_mapped?: boolean | null;
   recovery_sync_status?: string | null;
+  /** D4-B recount transfer (also on ProblemTask). */
+  transfer_count_status?: string | null;
+  source_exception_key?: string | null;
+  source_exception_id?: string | null;
+  pick_batch_id?: string | null;
 };
 
 export function useProblemCenter(
@@ -62,6 +67,10 @@ export function useProblemCenter(
         resolution_action:           t.resolution_action ?? null,
         resolution_notes:            t.resolution_notes ?? null,
         resolved_at:                 t.resolved_at ?? null,
+        transfer_count_status:       t.transfer_count_status ?? null,
+        source_exception_key:        t.source_exception_key ?? null,
+        source_exception_id:         t.source_exception_id ?? null,
+        pick_batch_id:               t.pick_batch_id ?? null,
         unit_status:                 t.unit_status ?? null,
         unit_location_code:          t.unit_location_code ?? null,
         receive_custody_verified:    t.receive_custody_verified ?? null,

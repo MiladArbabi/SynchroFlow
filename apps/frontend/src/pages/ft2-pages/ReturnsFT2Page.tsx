@@ -1,15 +1,14 @@
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import ReturnsOverviewPage from './ReturnsOverviewPage';
 import ReturnsItemsPage from './ReturnsItemsPage';
-import ReturnsSuppliersPage from './ReturnsSuppliersPage';
 import { CommercialGate } from '../../components/CommercialGate';
 
 
 export default function ReturnsFT2Page() {
   // PLAN-ACCESS-01 B3: processing returns (returns.intake, every plan) owns the
   // subtree and the Items page, where the owner decides. The overview needs
-  // returns.core (Core+). Supplier Ratings keeps its own returns.analysis
-  // decision. A direct URL resolves the same decision as the nav click.
+  // returns.core (Core+). Supplier return rates live in Purchasing > Suppliers;
+  // the old address forwards there. A direct URL resolves the same decision.
   return (
     <CommercialGate capabilityId="returns.intake" featureName="Returns">
       <Routes>
@@ -19,7 +18,7 @@ export default function ReturnsFT2Page() {
           </CommercialGate>
         } />
         <Route path="/items"     element={<ReturnsItemsPage />} />
-        <Route path="/suppliers" element={<ReturnsSuppliersPage />} />
+        <Route path="/suppliers" element={<Navigate to="/suppliers-portal/suppliers" replace />} />
       </Routes>
     </CommercialGate>
   );

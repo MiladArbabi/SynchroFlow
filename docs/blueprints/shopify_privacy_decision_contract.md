@@ -284,7 +284,7 @@ obligations are unchanged.
 
 ## Attempt 25 restricted founder completion
 
-The only completion path is the operational `scripts/privacy/complete-shopify-privacy.cjs` command, run by a founder with migration-role database credentials. It requires an exact request-ID confirmation, an operator ID listed in `PRIVACY_COMPLETION_FOUNDERS`, and a private (mode 0600) JSON evidence file. There is no runtime or merchant route. `sf_app` and `sf_privacy_executor` have no EXECUTE privilege on `complete_shopify_privacy_request`; the command uses the migration role and a parameterized call. This is an operational founder boundary, not a new database login or service. Migration credentials remain powerful and must stay founder restricted.
+Except for a customer data request that a merchant owner confirms (Stage 2, Milestone B below), the only completion path is the operational `scripts/privacy/complete-shopify-privacy.cjs` command, run by a founder with migration-role database credentials. It requires an exact request-ID confirmation, an operator ID listed in `PRIVACY_COMPLETION_FOUNDERS`, and a private (mode 0600) JSON evidence file. There is no runtime or merchant route. `sf_app` and `sf_privacy_executor` have no EXECUTE privilege on `complete_shopify_privacy_request`; the command uses the migration role and a parameterized call. This is an operational founder boundary, not a new database login or service. Migration credentials remain powerful and must stay founder restricted.
 
 The evidence file has exactly one object per applicable obligation. Each object contains only `result` (`fulfilled`, `verified_absent`, or `expired`), a nonpersonal `evidence_ref` to the founder-controlled case record, and `verified_at` in UTC. Shop redaction requires `historical_application_logs`, `external_label_files`, `backups`, and `retained_identifiers`. Customer redaction requires the first three. A data request requires `historical_application_logs`, `external_label_files`, and `full_data_export`. A case reference must point to attributable provider/Fly/backup or export confirmation; merely filling the JSON does not make an obligation genuinely fulfilled. The founder reviews those source records before running the command. Do not put customer names, email, phone, carrier object IDs, or label URLs in the evidence file.
 
@@ -604,6 +604,139 @@ settled request still waits for its original to complete. The identity reset and
 reversible. The previous runtime works against the migrated database, so rolling back only the application
 is safe. It lacks the startup warning, and a request that runs out **after** the erasure of its period
 holds a reinstall again until the original is completed.
+
+## Data-request automation (owner-ratified 2026-12-29)
+
+D4-C privacy is certified locally and frozen. See the [milestone ledger](../evidence/launch-readiness/l2/milestone-ledger.md#release-d-d4-c-final-certification-reconciliation-2026-12-29) for the B1/B2 disposition and [production conditions](../evidence/launch-readiness/l2/release-d-review-01/deployment-conditions.md). Routine automatic completion stays disabled. The founder must verify withheld data, review shared parcels and retain restricted evidence as described below.
+
+**Direction.** Routine customer data requests should eventually complete without founder intervention.
+Founders handle exceptions. LaSyncro delivers its relevant data to the merchant; the merchant handles the
+customer-facing response.
+
+### Stage 1: no time expiry (certified locally)
+
+Supersedes, for `customers/data_request` only, every 24-hour review window and deadline escalation above,
+including "temporary artifacts expire" (D02), the Attempt 28 instruction to regenerate an expired export,
+and "Download expired" handling.
+
+- An outstanding request stays actionable until completed: `REVIEW_REQUIRED` for the owner until receipt is
+  confirmed (Milestone B), then completed or, as an exception, `ESCALATED / EXTERNAL_ERASURE_OUTSTANDING`. The export is generated on
+  demand for the authenticated owner with `no-store`; no artifact is stored. It is refused once the request
+  is `COMPLETED`, in any other state, or after the shop's data is erased.
+- `deadline_at` and the original timestamps are unchanged. Milestone B below sets the reminder and founder
+  timing. Retry exhaustion still escalates.
+- A shop erasure covering the request's installation period ends it `ESCALATED / PRIVACY_DATA_ERASED`.
+  Do not complete it (see "Customer requests when a shop is erased").
+- Erasure topics keep their deadline, retry and escalation rules. Founder completion and its evidence are
+  unchanged, and the review export still reports `complete: false`.
+
+**Already expired requests** (`ESCALATED` with `REVIEW_WINDOW_EXPIRED` or `PRIVACY_DEADLINE_EXCEEDED`) are
+not reopened or rewritten. They have **no supported in-app recovery**: the download is refused, the requeue
+script takes erasure topics only, and completion rejects their state. Open recovery requirement: an
+owner-authorized, audited path. Until then the founder handles each in the restricted case record.
+
+### Stage 2, Milestone A: export completeness (certified locally)
+
+Extends the Attempt 28 review export; it replaces "strips unlisted JSON keys" there. No migration.
+
+- **JSON fields** are classified in code as customer data (exported), free text (exported, masked) or withheld
+  by rule (credentials, access links, internal and commercial fields). Any other non-empty field is withheld
+  and its name, never its value, is listed in `review.unclassifiedFields`.
+- **Carrier payloads** in the webhook ledger (Shippo, Sendcloud) are matched by tracking number inside the shop.
+  A number also recorded on another customer's order is not exported; it is counted in
+  `review.sharedTrackingNumbers`.
+- **Notes** on the customer's returns, refunds, Pack decisions and label resolutions, and free text inside
+  payloads, are listed by source without their text (certification correction, 2026-12-29).
+- **Recipients.** A recipient is not assumed to be the purchaser. Delivery and billing details, label files and
+  carrier recipient fields are exported only when they carry the purchaser's own first and last name.
+  Without a full match they are withheld and counted by source in `review.withheld`. Order contact fields and
+  the purchaser's own Shopify record and nameless saved addresses are exported.
+- **Withheld content** stays in the live records. The founder command reads it with `--action withheld`; it is
+  not stored again and no merchant route returns it.
+- `review.required` is true when any of these is present. The file always reports `complete: false`; the
+  request, not the file, is what completes (Milestone B).
+- **After customer erasure** in the request's installation period or a later one, the download is refused and an
+  undelivered request ends `ESCALATED / PRIVACY_DATA_ERASED`, as after a shop erasure.
+
+### Stage 2, Milestone B: receipt and completion (certified locally)
+
+Migration 0296, additive. Founder completion and the certified erasure functions are not redefined.
+
+- **Identity.** A request without a customer ID is resolved inside the shop from exact, normalised e-mail
+  matches in stored Shopify events, together with the orders Shopify lists. Every trace must point to one
+  customer. No match gives `CUSTOMER_ID_UNRESOLVED`; several customers, a guest order, a different customer
+  e-mail or a listed order of somebody else gives `CUSTOMER_ID_AMBIGUOUS`. Both escalate and disclose nothing.
+- **Stored identity.** Shopify's data-request number gives one obligation per request, also under a new event
+  ID, and is kept. A shop-scoped digest of the e-mail and the listed order IDs are kept on unresolved data and
+  erasure requests until completion or erasure clears them. The plain e-mail is never stored on the request.
+- **Receipt.** A download records the SHA-256 of the export's content and leaves the request with the owner.
+  "Confirm receipt" names that exact export. It is generated again at confirmation; if the content changed,
+  the owner must download again.
+- **Completion.** `confirm_shopify_privacy_export` locks the request and checks current owner membership,
+  tenant, export, identity, erasure and coverage. It completes once and writes the existing completion audit.
+  A trigger refuses any other completion, reopening or confirmation by the runtime role.
+- **Coverage.** `shopify_privacy_standing_coverage` holds founder-verified evidence for application logs and
+  carrier-held labels, for at most one year. The runtime role cannot read or write it. **It starts empty, so
+  every confirmation escalates until verified log evidence is recorded.** Labels need a record only when the
+  customer has a stored label or a label purchase attempt.
+- **Exceptions** go to the founder after confirmation, with `exception_reason` `EXPORT_REVIEW_REQUIRED`,
+  `LOG_COVERAGE_UNVERIFIED` or `LABEL_COVERAGE_UNVERIFIED`. Withheld content stays withheld.
+- **Timing.** The owner gets one reminder at 48 hours. The founder gets one e-mail at day 21. The request stays
+  open with the owner and never completes or expires by time.
+
+### Stage 2, Milestone C: customer erasure coverage (certified locally)
+
+Migration 0297, additive. It adds one marked block to the certified customer executor and one bounded helper.
+Whole-shop erasure, both completion functions and the executor's pinned column grants are unchanged. It applies
+to erasures that run after it is deployed; nothing already erased is revisited.
+
+- **Carrier events.** Stored Shippo and Sendcloud events for a parcel that belongs only to this customer keep
+  their row, IDs, times, event type and status codes. Everything else in the payload is removed.
+- **Shared parcels.** When another order in the shop has the same tracking number, the event is left as it is.
+  The request gets `exception_reason` `SHARED_CARRIER_RECORD_REVIEW` and the event row IDs in
+  `erasure_review_event_ids`, because the tracking number itself is erased. The founder e-mail names the reason.
+- **Notes.** Return, refund, refund-line and Pack decision notes on the customer's orders are cleared. Reasons,
+  conditions, quantities, amounts, decisions and times stay.
+- **Identity.** An erasure without a customer ID uses Milestone B's e-mail resolution with the orders Shopify
+  lists. No match or an unclear match erases nothing and escalates. An erasure that carries an ID works as before.
+- **Authority.** The runtime role cannot call the helper. The helper refuses any shop, request or customer other
+  than the open erasure request it is called for. Rolling back 0297 is refused while a request lists shared records.
+
+### Identity exceptions: founder recovery (certified locally)
+
+`CUSTOMER_ID_UNRESOLVED` and `CUSTOMER_ID_AMBIGUOUS` requests, for a data request or a customer erasure, use the
+same founder command, credentials and allowlist as completion. No new service, route or migration.
+
+1. Verify the person outside LaSyncro and record it in the restricted case.
+2. Write a private evidence file with exactly `customer_id`, `authorization` (`approved`) and
+   `identity_verification` (`verified`). The last two hold `result`, `evidence_ref` and `verified_at`, dated
+   after the request arrived.
+3. Run the completion command with `--action verify-identity`.
+
+The command also requires that the customer exists in this shop and matches what Shopify's request named: its
+listed orders or its e-mail digest. A listed order of somebody else (`PRIVACY_IDENTITY_CONFLICT`), an unknown
+customer (`PRIVACY_IDENTITY_UNKNOWN`) or no match (`PRIVACY_IDENTITY_UNPROVEN`) changes nothing and the request
+stays stopped. Success writes `privacy_identity_verified` to the operator audit log, without the customer ID or
+e-mail, and re-opens Shopify's own request with a new 48-hour processing window. The original deadline is in the
+audit entry. The normal worker, period and erasure gates, delivery and completion evidence then apply unchanged.
+
+Not recoverable here: a guest order without a Shopify customer, a request that kept no identity evidence
+(including erasures stopped before this change), and the expired requests above.
+
+For a data request, read what the merchant file withheld before recording `database_review` and
+`full_data_export`. `--action withheld --output-file PATH` writes it to a new file with mode 0600. Keep that file
+in the restricted case and delete it when the case closes.
+
+**Shared parcels** (`SHARED_CARRIER_RECORD_REVIEW`): before completing such an erasure, the founder reviews the
+events in `erasure_review_event_ids` and records the result in the case. The completion command does not check this.
+
+### Stage 2, remaining
+
+1. Verified evidence for application-log retention, recorded as standing coverage. Until then no request
+   completes without the founder.
+2. A verified rule for carrier-held labels.
+3. A recovery path for the already expired requests above.
+4. Automated enforcement of the shared-parcel review (deferred by the owner; the condition above applies).
 
 ## GH-979 individual account erasure
 

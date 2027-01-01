@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { renderWithProviders } from 'test-utils';
 import ProductsFT2Page from 'pages/ft2-pages/ProductsFT2Page';
 
@@ -33,8 +33,7 @@ const sellability = { blockedReasons: { noInventory: 4, phantom: 2 } };
 function totals(data: object) {
   mockSummary.mockReturnValue(data);
   showStock();
-  fireEvent.click(screen.getByRole('button', { name: 'Totals' }));
-  return within(screen.getByRole('region', { name: 'Totals' }));
+  return within(screen.getByRole('region', { name: 'Inventory state' }));
 }
 
 it('maps the four inventory figures and both blocked reasons independently', () => {
@@ -55,6 +54,6 @@ it('a missing read model gives an unavailable state, never fabricated zeros', ()
 
 it('null figures stay unknown and explicit zero stays visible', () => {
   const panel = totals({ inventoryState: { ...state, onHandUnits: null, reservedUnits: 0 }, sellability });
-  expect(panel.getByText('On hand').parentElement).toHaveTextContent('Unknown');
+  expect(panel.getByText('On hand').parentElement).toHaveTextContent('Unavailable');
   expect(panel.getByText('Reserved').parentElement).toHaveTextContent('0');
 });

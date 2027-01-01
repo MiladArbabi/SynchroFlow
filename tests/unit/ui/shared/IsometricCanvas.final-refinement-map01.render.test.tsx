@@ -54,6 +54,11 @@ describe.each([['standard', false], ['mirrored', true]] as const)('%s view: stat
     expect(box(c, 'PACK').querySelector('[data-part="screen"]')).not.toBeNull();
     expect(box(c, 'PACK').querySelector('[data-part="lower-shelf"]')).toBeNull();
     expect(box(c, 'BACK').querySelector('[data-part="screen"],[data-dock-arrow],[data-part="mark"]')).toBeNull();
+    // Geometry refinements: the rear rack of sheets on packing; two supply bins on returns, and neither is stock.
+    expect(box(c, 'PACK').querySelectorAll('[data-sheet]').length).toBeGreaterThanOrEqual(12);
+    expect([...box(c, 'BACK').querySelectorAll('[data-supply-bin]')].map(e => e.getAttribute('data-supply-bin'))).toEqual(['mailers', 'tools']);
+    for (const item of ['mailer', 'scissors', 'tape']) expect(box(c, 'BACK').querySelector(`[data-supply="${item}"]`)).not.toBeNull();
+    expect(box(c, 'BACK').querySelector('[data-stock-bin],[data-sheet]')).toBeNull();
   });
 });
 
@@ -147,7 +152,7 @@ describe('V10, V11, F1: exact levels can be read and chosen', () => {
 
   it('a selection whose details live beside the map is still dimmed around, and put away with Escape', () => {
     const v = draw({ selectedLocationCode: 'R', locationPulseByCode: {} });
-    expect(box(v.container, 'S').getAttribute('opacity')).toBe('0.55');
+    expect(box(v.container, 'S').getAttribute('opacity')).toBe('0.4'); // P6-A: contrast alone shows a selection; 0.55 before.
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(v.onSelect).toHaveBeenLastCalledWith(null);
   });
@@ -165,7 +170,8 @@ it('F2: a faded view of one level leaves the clicks of a nearer, unfaded rack al
   const zones = [floor, ...rack('BACK', 4, 4), zone('LOW', 5.2, 5.2)];
   const { container: c } = render(<IsometricCanvas zones={zones} enableHoverFocus selectedLocationCode="BACK-L1" />);
   const reach = c.querySelector('[data-target-reach="BACK"]')!;
-  const levelYs = pairs(c.querySelector('[data-selection="BACK-L1"]')!.getAttribute('points')).map(p => p[1]);
+  // The shelf itself: the same four points that the selection outline had before P6-A removed it.
+  const levelYs = pairs(c.querySelectorAll('[data-rack-level-code="BACK-L1"] > polygon')[3].getAttribute('points')).map(p => p[1]);
   const ys = Array.from(reach.querySelectorAll('polygon')).flatMap(p => pairs(p.getAttribute('points')).map(q => q[1]));
   expect(Math.min(...ys)).toBeGreaterThanOrEqual(Math.min(...levelYs) - 16);
 });

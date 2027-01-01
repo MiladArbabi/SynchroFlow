@@ -162,7 +162,8 @@ beforeEach(() => {
 // Warehouse parent + every Warehouse child; all are DENY for the Starter-shaped
 // defaults under canonical policy (operations/analytics Core+, floor planning
 // and problem center Growth+).
-const SIDENAV_WAREHOUSE_ROWS = ['Warehouse', 'Operations', 'Floor Planning', 'Analytics', 'Problem Center'];
+// UNIFIED-MAP-01: Floor Planning is out of the menu; its commercial truth is proven on the tab.
+const SIDENAV_WAREHOUSE_ROWS = ['Warehouse', 'Operations', 'Analytics', 'Problem Center'];
 
 describe('GH-1209 A — Sidenav while commercial truth is UNRESOLVED', () => {
   it.each(SIDENAV_WAREHOUSE_ROWS)('EXPECTED RED: %s shows no speculative tier badge and no plan-driven locked styling', async (title) => {
@@ -194,17 +195,10 @@ describe('GH-1209 B — Sidenav RESOLVED DENY control', () => {
     expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
   });
 
-  // PLAN-ACCESS-01 (owner, 2026-12-26) replaces the Growth lock on Floor Planning: Core
-  // edits it and Basic opens the map it already has, so neither sees a lock in navigation.
-  it.each(['starter', 'core'] as const)('PLAN-ACCESS-01: resolved %s opens Floor Planning without a lock or prompt', async (tier) => {
+  it.each(['starter', 'core', 'growth'] as const)('UNIFIED-MAP-01: resolved %s has no Floor Planning menu entry', async (tier) => {
     await renderSidenav({ tier });
-    const row = navRow('Floor Planning');
-    expect(tierBadge(row)).toBeNull();
-    expect(row).not.toHaveStyle({ opacity: LOCKED_OPACITY });
-
-    fireEvent.click(row);
-    expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
-    expect(screen.getByTestId('location').textContent).toBe('/warehouse/floor-planning');
+    expect(navRow('Operations')).toBeInTheDocument();
+    expect(screen.queryByText('Floor Planning')).toBeNull();
   });
 });
 
@@ -229,9 +223,9 @@ describe('GH-1209 C — Sidenav RESOLVED ALLOW control', () => {
       expect(navRow(title)).not.toHaveStyle({ opacity: LOCKED_OPACITY });
     }
 
-    fireEvent.click(navRow('Floor Planning'));
+    fireEvent.click(navRow('Analytics'));
     expect(screen.queryByTestId('upgrade-prompt')).toBeNull();
-    expect(screen.getByTestId('location').textContent).toBe('/warehouse/floor-planning');
+    expect(screen.getByTestId('location').textContent).toBe('/warehouse/analytics');
   });
 });
 
@@ -265,8 +259,8 @@ describe('GH-1209 E — ModuleTabBar RESOLVED controls', () => {
     expect(screen.getByTestId('location').textContent).toBe('/warehouse/operations');
   });
 
-  it('PLAN-ACCESS-01: resolved Core opens Floor Planning from its tab without a prompt', async () => {
-    await renderTabs({ tier: 'core' });
+  it.each(['starter', 'core'] as const)('PLAN-ACCESS-01: resolved %s opens Floor Planning from its tab without a prompt', async (tier) => {
+    await renderTabs({ tier });
     expect(tierBadge(tab('Floor Planning'))).toBeNull();
 
     fireEvent.click(tab('Floor Planning'));

@@ -218,4 +218,13 @@ describe('warehouseLocationToZone', () => {
     expect(zones.map(zone => zone.rack_level ?? null)).toEqual([null, 2]);
     expect(isLocationOnMap('R-1-2', zones)).toBe(true);
   });
+
+  it.each(['north', 'south', 'east', 'west', 'none'] as const)('keeps the saved dock opening %s (MAP-05 G5)', (dock_face) => {
+    expect(warehouseLocationToZone({ ...gridLocations[0], zone_type: 'ship', dock_face }).dock_face).toBe(dock_face);
+  });
+
+  it('an opening that was never set stays Auto, never "none"', () => {
+    expect(warehouseLocationToZone({ ...gridLocations[0], zone_type: 'ship', dock_face: null }).dock_face).toBeNull();
+    expect(warehouseLocationToZone({ ...gridLocations[0], zone_type: 'ship' }).dock_face).toBeNull();
+  });
 });

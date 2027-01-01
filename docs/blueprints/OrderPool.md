@@ -35,6 +35,20 @@ The pool is not a database table. It is a **derived view** — orders that satis
 
 ---
 
+## Order Flow composition — PULSE-UX-01 (approved by the owner 2026-12-29; not implemented)
+
+- Amended 2026-12-31 (UX-UNIFICATION-01, implemented): workspaces are adaptive. Blocked orders and Fulfillment are shown while they have work. Each is hidden only when its own read confirms it is empty; loading and failure keep the panel and say so, and a panel holding focus is not removed. Order Pool takes the room. With one side panel it has two thirds of the width, with none all of it, and rows then put reference and value on one line.
+- The six header figures always show. A figure whose read has not answered shows "—", never 0.
+- Ten orders per page. A page that no longer exists shows the last one.
+- Order Pool stays central.
+- Blocked orders are shown in compact groups, and active batches as compact progress cards.
+- The premium metric tiles are reused, without repeating the same information.
+- No spotlight permanently covers the work.
+
+This records the direction only. Building it needs its own brief.
+
+---
+
 ## Core Principles
 
 ### 1. Pool membership is derived, never written

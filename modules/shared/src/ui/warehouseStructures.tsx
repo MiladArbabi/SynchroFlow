@@ -5,6 +5,7 @@
  */
 import { memo, type ReactNode } from 'react';
 import type { MapStockState, MapWorkState } from './IsometricCanvas.types.js';
+import { EDGE_PULSE, SurfaceFade } from './AccessSpace.js';
 import { RACK_LEVEL_HEIGHT, isoProject, type ScreenPoint, type Solid } from './warehouseGeometry.js';
 
 export type StructureKind = 'floor' | 'area' | 'rack' | 'bin' | 'bench' | 'supplies' | 'dock' | 'cage' | 'container';
@@ -33,6 +34,10 @@ const BAY_ALONG = 0.4, BAY_DEEP = 0.35;
 /** Height of the object as drawn, for anchors and for deciding what it hides. */
 export function structureHeight(kind: StructureKind, levels: number): number {
   return kind === 'floor' || kind === 'area' ? 0 : kind === 'dock' ? DOCK : kind === 'container' ? TUB : kind === 'supplies' ? SUPPLIES : Math.max(1, levels) * RACK_LEVEL_HEIGHT;
+}
+/** Up to where anything of the object may be drawn, with the screen of a packing table and the port of a dock. */
+export function drawnHeight(kind: StructureKind, levels: number): number {
+  return kind === 'bench' ? RACK_LEVEL_HEIGHT * 2 : kind === 'dock' ? PORT : structureHeight(kind, levels);
 }
 /** Height of the surface that carries the object's name and status. */
 export function surfaceHeight(kind: StructureKind, levels: number): number {
@@ -168,22 +173,18 @@ export function UnconfirmedShelf({ view: v, z }: { view: StructureView; z: numbe
 }
 
 /**
- * Stock is recorded at this address. One open-front picking bin whatever the number of units or products: it never shows
+ * Stock is recorded at this address. One closed cardboard carton whatever the number of units or products: it never shows
  * how much, how full, or which container is really there. `x` and `y` are its rear corner, `z` the surface it rests on.
  */
 export function StockBin({ code, view, x, y, z, w, d, height }: { code: string; view: StructureView; x: number; y: number; z: number; w: number; d: number; height: number }) {
-  const v = { ...view, x, y, w, d }, back = z + height, lip = z + height * 0.38, bend = y + d * 0.45;
-  // A side wall is full height at the back and slopes down to the lip at the front.
-  const wall = (at: number): World[] => [[at, y, z], [at, y + d, z], [at, y + d, lip], [at, bend, back], [at, y, back]];
+  const v = { ...view, x, y, w, d }, top = z + height, [left, right] = frontFaces(v, z, top), middle = x + w / 2;
   return (
-    <g data-stock-bin={code} style={{ pointerEvents: 'none' }}>
-      <polygon data-bin-side="back" points={poly(v, backRight(v, z, back))} fill="var(--map-parcel-top)" />
-      <polygon points={poly(v, wall(x))} fill="var(--map-parcel)" />
-      <polygon points={poly(v, flat(v, z))} fill="var(--map-recess-2)" />
-      <polygon points={poly(v, wall(x + w))} fill="var(--map-parcel-2)" />
-      <polygon data-bin-side="front" points={poly(v, frontLeft(v, z, lip))} fill="var(--map-parcel)" />
-      {/* The rim separates the open inside from the walls. */}
-      <path d={strokes(v, [[[x, y + d, lip], [x + w, y + d, lip]], [[x + w, y + d, lip], [x + w, bend, back]], [[x + w, bend, back], [x + w, y, back]]])} fill="none" stroke="var(--map-parcel-tape)" strokeWidth={lineWidth(v, 0.7)} strokeLinejoin="round" />
+    <g data-stock-bin={code} stroke="var(--map-parcel-tape)" strokeWidth={lineWidth(v, 0.6)} strokeLinejoin="round" style={{ pointerEvents: 'none' }}>
+      <polygon data-bin-side="front" points={left} fill="var(--map-parcel)" />
+      <polygon points={right} fill="var(--map-parcel-2)" />
+      <polygon data-bin-side="lid" points={poly(v, flat(v, top))} fill="var(--map-parcel-top)" />
+      {/* The tape over the lid and down the front. */}
+      <path d={strokes(v, [[[middle, y, top], [middle, y + d, top]], [[middle, y + d, top], [middle, y + d, top - height * 0.35]]])} fill="none" strokeWidth={lineWidth(v, 1.4)} />
     </g>
   );
 }
@@ -209,19 +210,25 @@ export function RackStockSign({ code, view: v, height }: { code: string; view: S
   );
 }
 
-/** How work is drawn on a shelf: every state differs in strength and edge as well as colour. The legend uses the same values. */
+/** How work is drawn (P5-8): a strong edge that fades inward, and an almost clear middle. States differ in strength as well as colour. */
 export const WORK_HIGHLIGHT: Record<MapWorkState, { name: string; color: string; fill: number; edge: number }> = {
-  action: { name: 'Action required', color: 'var(--warning-ink)', fill: 0.5, edge: 1.4 },
-  progress: { name: 'In progress', color: 'var(--space-azure)', fill: 0.25, edge: 1 },
-  attention: { name: 'Needs attention', color: 'var(--critical-ink)', fill: 0.75, edge: 2.2 },
+  action: { name: 'Action required', color: 'var(--warning-ink)', fill: 0.05, edge: 2 },
+  progress: { name: 'In progress', color: 'var(--space-azure)', fill: 0.04, edge: 1.4 },
+  attention: { name: 'Needs attention', color: 'var(--critical-ink)', fill: 0.06, edge: 2.6 },
 };
-/** New work pulses twice, calmly, and then stays as it is. Without the keyframes (reduced motion) nothing moves. */
-export const NewWorkMotion = () => <style>{'@media (prefers-reduced-motion: no-preference){@keyframes map-new-work{50%{opacity:.35}}}'}</style>;
-/** Work at one address: on its own shelf or surface, or, for a whole rack, on the ground around it. */
-export function WorkSurface({ code, state, points, place, isNew }: { code: string; state: MapWorkState; points: string; place?: 'ground'; isNew?: boolean }) {
+/** P5-9: what waits for somebody, or is a problem, has a pulsing edge. Work in progress does not. */
+export const workPulses = (state: MapWorkState | undefined) => state === 'action' || state === 'attention';
+/** Work at one address: on its own shelf or surface, or, for a whole rack, on the ground around it. New work pulses twice first. */
+export function WorkSurface({ code, state, points, place, isNew, pulses }: { code: string; state: MapWorkState; points: string; place?: 'ground'; isNew?: boolean; pulses?: boolean }) {
   const { color, fill, edge } = WORK_HIGHLIGHT[state];
-  return <polygon data-work={code} data-work-state={state} data-work-place={place} data-work-new={isNew ? '' : undefined} points={points} fill={color} fillOpacity={fill}
-    stroke={color} strokeWidth={edge} strokeLinejoin="round" style={{ pointerEvents: 'none', animation: isNew ? 'map-new-work 1.4s ease-in-out 2' : undefined }} />;
+  return (
+    <>
+      <SurfaceFade points={points} color={color} />
+      <polygon data-work={code} data-work-state={state} data-work-place={place} data-work-new={isNew ? '' : undefined} points={points} fill={color} fillOpacity={fill}
+        stroke={color} strokeWidth={edge} strokeOpacity={pulses && !isNew ? 0.35 : undefined} strokeLinejoin="round" style={{ pointerEvents: 'none', animation: isNew ? 'map-new-work 1.4s ease-in-out 2' : undefined }} />
+      {pulses && !isNew && <polygon data-edge-pulse={code} points={points} fill="none" stroke={color} strokeWidth={edge} strokeLinejoin="round" style={{ pointerEvents: 'none', animation: EDGE_PULSE }} />}
+    </>
+  );
 }
 /** The ground around a rack: a narrow border that never reaches the ground of a neighbour. `others` may include the rack itself. */
 export function groundAround(s: Solid, others: readonly Solid[]) {
@@ -233,17 +240,38 @@ export function groundAround(s: Solid, others: readonly Solid[]) {
   const left = reach(inRow, o => s.x - o.x - o.w), right = reach(inRow, o => o.x - s.x - s.w), back = reach(inColumn, o => s.y - o.y - o.d), front = reach(inColumn, o => o.y - s.y - s.d);
   return { x: s.x - left, y: s.y - back, w: s.w + left + right, d: s.d + back + front };
 }
-export const STOCK_NAME: Record<StockBay['state'], string> = { stocked: 'Stock recorded', empty: 'Confirmed empty', below: 'Stock discrepancy, recorded below zero', unknown: 'Stock unknown' };
+export const STOCK_NAME: Record<StockBay['state'], string> = { stocked: 'Stock recorded', empty: '0 units', below: 'Stock discrepancy, recorded below zero', unknown: 'No stock record' };
 
 const Strokes = ({ view, lines, width, color = 'var(--map-post)' }: { view: StructureView; lines: Array<[World, World]>; width: number; color?: string }) => (
   <path d={strokes(view, lines)} fill="none" stroke={color} strokeWidth={lineWidth(view, width)} strokeLinecap="round" style={{ pointerEvents: 'none' }} />
 );
 
-/** The uprights one can see: two at the front and one at the open end. The one behind the shelves is left out. */
+/** The uprights one can see: two at the front and one at the open end. They end at the top shelf, which is a flat surface (P6-7). */
 export function RackPosts({ view, levels, color }: { view: StructureView; levels: number; color?: string }) {
-  const { x, y, w, d } = view, h = levels * RACK_LEVEL_HEIGHT;
+  const { x, y, w, d } = view, h = shelfHeight(levels - 1);
   const feet: Array<[number, number]> = [[x, y + d], [x + w, y + d], [x + w, y]];
   return <path data-uprights="" d={strokes(view, feet.map(([px, py]) => [[px, py, 0], [px, py, h]]))} fill="none" stroke={color ?? 'var(--map-post)'} strokeWidth={lineWidth(view, 1.5)} strokeLinecap="round" style={{ pointerEvents: 'none' }} />;
+}
+
+/** Bench coordinates: along the longer side, then from its back edge towards the packer. It faces the viewer in both views. */
+function benchAxes({ x, y, w, d }: StructureView) {
+  const alongX = w >= d, long = alongX ? w : d, deep = alongX ? d : w;
+  return { long, deep, on: (along: number, inward: number, z: number): World => alongX ? [x + along, y + inward, z] : [x + inward, y + along, z] };
+}
+/** Left side, right side and top of a carton. Cardboard has one colour in both themes. */
+const CARDBOARD = ['var(--map-parcel)', 'var(--map-parcel-2)', 'var(--map-parcel-top)'] as const;
+/** A small box on a bench, from its rear corner: two sides and a top. */
+function BenchBox({ view: v, along, inward, z, size: [length, depth, height], shades, edge = 'var(--map-post)' }: {
+  view: StructureView; along: number; inward: number; z: number; size: World; shades: readonly [string, string, string]; edge?: string }) {
+  const [x, y] = benchAxes(v).on(along, inward, z), alongX = v.w >= v.d;
+  const part = { ...v, x, y, w: alongX ? length : depth, d: alongX ? depth : length }, [left, right] = frontFaces(part, z, z + height);
+  return (
+    <g stroke={edge} strokeWidth={lineWidth(v, 0.6)} strokeLinejoin="round">
+      <polygon points={left} fill={shades[0]} />
+      <polygon points={right} fill={shades[1]} />
+      <polygon points={poly(v, flat(part, z + height))} fill={shades[2]} />
+    </g>
+  );
 }
 
 /** Everything of a single-level object except the surface that carries its status. */
@@ -271,7 +299,7 @@ export function StationBody({ view: v, kind, zoneType, bay, tint }: { view: Stru
     );
   }
   if (kind === 'supplies') {
-    // A shelving unit for packing supplies. Flat cartons and rolls are part of the drawing, in the colours of the structure: never a sign of stock.
+    // A shelving unit for packing supplies. Flat cartons and rolls are part of the drawing: never a sign of stock.
     const alongX = w >= d, long = alongX ? w : d, start = alongX ? x : y, front = alongX ? y + d * 0.84 : x + w * 0.84, back = alongX ? y + d * 0.4 : x + w * 0.4;
     const on = (along: number, deep: number, z: number): World => alongX ? [along, deep, z] : [deep, along, z];
     const middle = 0.44, r = Math.min(0.15, long * 0.12, (SUPPLIES - middle) * 0.4);
@@ -287,7 +315,7 @@ export function StationBody({ view: v, kind, zoneType, bay, tint }: { view: Stru
         <Strokes view={v} width={2} lines={[[[x, y, 0], [x, y, SUPPLIES]]]} />
         {board(0.1)}
         <g data-part="supplies" style={{ pointerEvents: 'none' }} stroke={edge} strokeWidth={0.7} strokeLinejoin="round">
-          {cartons.map(({ from, top }) => <polygon key={from} points={poly(v, [on(from, front, 0.12), on(from + sheet, front, 0.12), on(from + sheet, front, top), on(from, front, top)])} fill="var(--map-side)" />)}
+          {cartons.map(({ from, top }) => <polygon key={from} points={poly(v, [on(from, front, 0.12), on(from + sheet, front, 0.12), on(from + sheet, front, top), on(from, front, top)])} fill="var(--map-parcel)" />)}
         </g>
         {board(middle)}
         <g data-part="supplies" style={{ pointerEvents: 'none' }} stroke={edge} strokeWidth={0.7} strokeLinejoin="round">
@@ -364,23 +392,90 @@ export function StationBody({ view: v, kind, zoneType, bay, tint }: { view: Stru
   );
 }
 
-/** What tells a station apart: the screen on a packing table, and the port and direction of a dock. */
+/**
+ * Two compact supply bins, side by side along one short end of the returns bench: plastic mailers in one, scissors and tape in
+ * the other. Equipment only: never a sign of stock or of work.
+ */
+function ReturnSupplies({ view: v }: { view: StructureView }) {
+  const { long, deep, on } = benchAxes(v), top = RACK_LEVEL_HEIGHT, rim = top + 0.07, floor = top + 0.015;
+  const length = Math.min(0.34, long * 0.26), gap = deep * 0.06, depth = (deep - 3 * gap) / 2, from = long - length - Math.min(0.05, long * 0.04);
+  const bins = [gap, 2 * gap + depth];
+  const quad = (a0: number, a1: number, i0: number, i1: number, z: number) => poly(v, [on(a0, i0, z), on(a1, i0, z), on(a1, i1, z), on(a0, i1, z)]);
+  const at = (u: number, t: number, z = floor) => on(from + length * u, bins[1] + depth * t, z);
+  const ring = (u: number, t: number, r: number, z = floor) => poly(v, Array.from({ length: 10 }, (_, i) => at(u + r * Math.cos(i * Math.PI / 5), t + r * Math.sin(i * Math.PI / 5), z)));
+  return (
+    <g data-part="supply-bins" style={{ pointerEvents: 'none' }} strokeLinejoin="round">
+      {bins.map((inward, i) => (
+        <g key={inward} data-supply-bin={i === 0 ? 'mailers' : 'tools'}>
+          <polygon points={quad(from, from + length, inward, inward + depth, floor)} fill="var(--map-recess)" stroke="var(--map-post)" strokeWidth={lineWidth(v, 0.8)} />
+          {i === 0 ? [0, 1, 2].map(n => (
+            <polygon key={n} data-supply="mailer" points={quad(from + length * (0.1 + n * 0.08), from + length * (0.72 + n * 0.08), inward + depth * (0.12 + n * 0.1), inward + depth * (0.62 + n * 0.1), floor + n * 0.012)}
+              fill="var(--map-top)" stroke="var(--map-edge-2)" strokeWidth={lineWidth(v, 0.6)} />
+          )) : (
+            <>
+              <g data-supply="scissors" fill="none" stroke="var(--map-post)" strokeWidth={lineWidth(v, 0.9)}>
+                <path d={strokes(v, [[at(0.12, 0.25), at(0.55, 0.7)], [at(0.12, 0.6), at(0.55, 0.15)]])} />
+                <polygon points={ring(0.1, 0.2, 0.08)} />
+                <polygon points={ring(0.1, 0.66, 0.08)} />
+              </g>
+              <g data-supply="tape">
+                <polygon points={ring(0.75, 0.55, 0.2, floor + 0.03)} fill="var(--map-parcel-2)" stroke="var(--map-parcel-tape)" strokeWidth={lineWidth(v, 0.7)} />
+                <polygon points={ring(0.75, 0.55, 0.08, floor + 0.03)} fill="var(--map-recess)" />
+              </g>
+            </>
+          )}
+          {/* The two low walls towards the viewer. */}
+          <path d={strokes(v, [[on(from, inward + depth, rim), on(from + length, inward + depth, rim)], [on(from + length, inward, rim), on(from + length, inward + depth, rim)]])}
+            fill="none" stroke="var(--map-edge-2)" strokeWidth={lineWidth(v, 1.6)} />
+        </g>
+      ))}
+    </g>
+  );
+}
+
+/** What tells a station apart: the equipment on a packing table, and the port and direction of a dock. */
 export function StationMarks({ view: v, kind, zoneType, bay, flow }: { view: StructureView; kind: StructureKind; zoneType: string; bay?: DockBay | null; flow?: DockBay | null }): ReactNode {
   const { x, y, w, d } = v;
   if (kind === 'bench') {
+    if (zoneType === 'returns') return <ReturnSupplies view={v} />;
     if (zoneType !== 'pack') return null;
-    // Stands along the back of the longer side, so it faces the viewer in both views.
-    const alongX = w >= d, half = Math.min(0.32, Math.max(w, d) * 0.17), top = RACK_LEVEL_HEIGHT;
-    const u = (alongX ? x + w * 0.76 : y + d * 0.76), back = alongX ? y + d * 0.3 : x + w * 0.3;
-    const point = (along: number, z: number): World => alongX ? [along, back, z] : [back, along, z];
-    const panel = (inset: number) => poly(v, [point(u - half + inset, top + 0.12 + inset), point(u + half - inset, top + 0.12 + inset),
-      point(u + half - inset, top + 0.5 - inset), point(u - half + inset, top + 0.5 - inset)]);
+    // P6-A: an open ecommerce bench. A rack of flat cartons stands along the whole rear edge. The label printer and the screen stand at the two ends of
+    // the front edge, within reach of the packer. The rest stays free to pack on, and one rear corner for the bin of recorded stock. Nothing here says
+    // that anybody works, or how much material there is.
+    const { long, deep, on } = benchAxes(v), top = RACK_LEVEL_HEIGHT, k = Math.min(1, long / 2, deep / 0.9), fine = v.zoom >= 0.45;
+    const printer = long * 0.07, back = deep * 0.62, front = back + 0.24 * k, screen = long * 0.88, foot = deep * 0.82, half = 0.17 * k;
+    // Thin cardboard sheets on their long side, packed without a gap along the whole rear edge, their thin edges towards the
+    // packer. They differ in height and depth, and each reaches 5 to 10 % of the bench over the rear edge.
+    const count = Math.max(12, Math.min(28, Math.round(long * 14))), from = long * 0.03, sheet = (long * 0.94) / count;
+    const sheets = Array.from({ length: count }, (_, i) => ({ along: from + i * sheet, rear: -deep * [0.1, 0.075, 0.055][(i * 2) % 3],
+      front: deep * [0.24, 0.2, 0.27, 0.18][i % 4], height: [0.34, 0.27, 0.31, 0.2, 0.29][(i * 3) % 5] * k }));
+    const panel = (inset: number) => poly(v, [on(screen - half + inset, foot, top + 0.2 * k + inset), on(screen + half - inset, foot, top + 0.2 * k + inset),
+      on(screen + half - inset, foot, top + 0.41 * k - inset), on(screen - half + inset, foot, top + 0.41 * k - inset)]);
     return (
-      <g data-part="screen" style={{ pointerEvents: 'none' }}>
-        <Strokes view={v} width={2} lines={[[point(u, top), point(u, top + 0.14)], [point(u - half * 0.45, top), point(u + half * 0.45, top)]]} />
-        <polygon points={panel(0)} fill="var(--map-post)" />
-        <polygon points={panel(0.045)} fill="var(--map-screen)" />
-      </g>
+      <>
+        <g data-part="cartons" style={{ pointerEvents: 'none' }}>
+          {/* From the far end to the near one, so that none shows through the next. */}
+          {sheets.map(({ along, rear, front: near, height }) => (
+            <g key={along} data-sheet="">
+              <BenchBox view={v} along={along} inward={rear} z={top} size={[sheet, near - rear, height]} shades={CARDBOARD} edge="var(--map-parcel-tape)" />
+            </g>
+          ))}
+          {/* The rail that holds them. */}
+          <Strokes view={v} width={1.6} lines={[[on(from, deep * 0.28, top + 0.05 * k), on(from + count * sheet, deep * 0.28, top + 0.05 * k)]]} />
+        </g>
+        <g data-part="printer" style={{ pointerEvents: 'none' }}>
+          <BenchBox view={v} along={printer} inward={back} z={top} size={[0.22 * k, 0.24 * k, 0.17 * k]} shades={['var(--map-edge)', 'var(--map-edge-2)', 'var(--map-side)']} />
+          {/* The slot for the labels. */}
+          {fine && <Strokes view={v} width={1.2} color="var(--map-tag)" lines={[[on(printer + 0.05 * k, front, top + 0.08 * k), on(printer + 0.17 * k, front, top + 0.08 * k)]]} />}
+        </g>
+        <g data-part="screen" style={{ pointerEvents: 'none' }}>
+          {/* A sleeve and a thinner post inside it: the height can be set. */}
+          <Strokes view={v} width={1.1} lines={[[on(screen, foot, top), on(screen, foot, top + 0.3 * k)]]} />
+          <Strokes view={v} width={2.4} lines={[[on(screen, foot, top), on(screen, foot, top + 0.09 * k)]]} />
+          <polygon points={panel(0)} fill="var(--map-post)" />
+          <polygon points={panel(0.025 * k)} fill="var(--map-screen)" />
+        </g>
+      </>
     );
   }
   if (kind !== 'dock' || !(bay ?? flow)) return null;

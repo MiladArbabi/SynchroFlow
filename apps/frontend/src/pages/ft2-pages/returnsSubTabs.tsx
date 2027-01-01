@@ -16,6 +16,4 @@ export const RETURNS_SUB_TABS: ModuleTab[] = [
     capabilityId: 'returns.core' },
   { id: 'returns-items',      label: 'Items',      path: '/returns/items',
     capabilityId: 'returns.intake' },
-  { id: 'returns-suppliers',  label: 'Supplier Ratings',  path: '/returns/suppliers',
-    capabilityId: 'returns.analysis' },
 ];

@@ -4,7 +4,7 @@ import type { Knex } from 'knex';
 import { v5 as uuidv5 } from 'uuid';
 import { lockStowDestinationHierarchy, assertStowDestinationEligible } from '../wms/stowDestinationEligibility.service.js';
 import { assertStowLocationCapacity, isLocationCapacityEnforced } from '../wms/stowLocationCapacity.service.js';
-import { resolveLocationIdentity } from '../wms/locationIdentity.service.js';
+import { resolveStoredLocationScan } from '../wms/locationIdentity.service.js';
 import { problemBinError } from './problemBinQuarantine.service.js';
 export { QUARANTINE_REASONS, type QuarantineReason } from './problemBinQuarantine.service.js';
 import { writeAuditLog } from '../audit/operatorAudit.service.js';
@@ -93,7 +93,7 @@ async function resolveAuthority(
 
 /** Scan → location row (code or barcode, ambiguity refused), this shop only. */
 async function scannedLocation(trx: Knex.Transaction, shopId: number, scan: string) {
-  return resolveLocationIdentity(trx, shopId, scan);
+  return resolveStoredLocationScan(trx, shopId, scan);
 }
 
 export async function resolveProblemBinIncident(trx: Knex.Transaction, input: ProblemBinResolutionInput) {

@@ -4,6 +4,7 @@ import { assertAssigneeHasSeat, assertMayStartWork, continuesOrders } from '../b
 import { anchorPackOrders, assertPackOrdersAnchored, enterPackBatchPhase } from './packOrderAnchor.service.js';
 import { isActionAllowed } from '../permissions/permissionCache.service.js';
 import { dispatchNotification } from '../notifications/notificationDispatch.service.js';
+import { WMS_PUSH_DESTINATION } from '../notifications/notificationDestinations.js';
 import { getOrderPackEligibility } from './packEligibility.service.js';
 import { resolvePickRecoveryThresholdMinutes } from './pickAssignment.service.js';
 import { readOrderReference } from '../orders/orderReference.js';
@@ -175,7 +176,7 @@ export function dispatchPackSessionNotifications(shopId: number, intents: PackSe
     void dispatchNotification({
       shopId,
       targetUserIds: [intent.userId],
-      payload: { title: intent.title, body: intent.body, data: { route: '/wms', batchId: intent.batchId, orderId: intent.orderId } },
+      payload: { title: intent.title, body: intent.body, url: WMS_PUSH_DESTINATION.packBatch(intent.batchId), data: { batchId: intent.batchId, orderId: intent.orderId } },
     }).catch((err: unknown) =>
       console.error('[PACK_SESSION_NOTIFICATION_FAILED]', { shopId, orderId: intent.orderId, error: (err as Error)?.message }));
   }

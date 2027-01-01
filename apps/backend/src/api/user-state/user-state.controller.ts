@@ -180,6 +180,8 @@ const VALID_SPOTLIGHT_KEYS = new Set([
   'opening_inventory_count',
   // MAP-02 11.16: name, size and levels of the shop's first stock location.
   'floor_first_stock_location',
+  // D4: points at Overview's Set up warehouse action.
+  'overview_setup_map',
 ]);
 
 export const dismissSpotlight = async (req: Request, res: Response) => {

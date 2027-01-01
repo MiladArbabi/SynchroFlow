@@ -181,6 +181,8 @@ export async function recoverSettlement(s:{shopId:number;userId:number},get:(p:P
 export interface SettlementRecovery {
  scopeKey:string;
  read:()=>PendingSettlement|null;
+ /** Which location a scan names; null when none. Rejects when ambiguous or unchecked. */
+ resolveLocation?:(scan:string)=>Promise<{location_code:string;barcode:string|null}|null>;
  submit:(
   kind:'legacy'|'registration',
   r:SettlementRequest,

@@ -89,22 +89,17 @@ function noExecution() {
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(mockNavigate).not.toHaveBeenCalled();
 }
-// GH-1341 UX-09: progress updates silently and the console never reopens on
-// its own; the Count handoff is presented when the merchant opens it.
-async function expectCoach() {
+// D4 — map readiness never raises a Count coach; the merchant moves on with the
+// existing Start opening count action.
+async function expectCountOfferedWithoutCoach() {
   await tick(800);
   if (!isOpen()) {
-    noHandoff();
     fireEvent.click(screen.getByRole('button', { name: /Ops Console/ }));
     await tick();
   }
-  await waitFor(() => expect(screen.getAllByText(TITLE).length).toBeGreaterThan(0));
   expect(isOpen()).toBe(true);
-  expect(screen.getByRole('tab', { name: 'OPEN' })).toHaveAttribute('aria-selected', 'true');
-  expect(screen.getByTestId('ops-first-entry-setup-toggle')).toHaveAttribute('aria-expanded', 'true');
-  expect(within(screen.getByTestId('ops-row-setup:first-entry-count')).getByRole('button', { name: 'Start opening count' })).toBeVisible();
-  const body = /first stock location is mapped.*start counting now.*keep mapping your warehouse first/i;
-  expect(screen.getAllByText(body).length).toBeGreaterThan(0);
+  noHandoff();
+  expect(within(screen.getByTestId('ops-row-setup:first-entry-count')).getByRole('button', { name: 'Start opening count' })).toBeEnabled();
   noExecution();
 }
 async function mount(opts: { initial?: boolean | null; firstEntry?: boolean; externalLocationMapped?: boolean; flags?: Record<string, boolean>; pendingReadiness?: boolean; pendingFlags?: boolean; pendingProgress?: boolean; persistFails?: boolean; floor?: boolean } = {}) {
@@ -288,169 +283,36 @@ describe('GH-1179 guided Shopify Location journey', () => {
     noExecution();
   });
 
-  it('zones already ready + Shopify Location false→true raises Ready to count exactly once', async () => {
-    const h = await mount({
-      initial: true,
-      externalLocationMapped: false,
-      flags: {
-        [INTRO]: true,
-      },
-    });
-
-    // Physical mapping is already sufficient, but the combined prerequisite
-    // is still false because this warehouse is not mapped to Shopify yet.
-    await tick(OPS_CONSOLE_AUTO_OPEN_DELAY_MS);
-
-    expect(isOpen()).toBe(false);
-    noHandoff();
-    noExecution();
-
-    expect(
-      (axiosInstance.post as jest.Mock).mock.calls.filter(
-        ([url]) => url === SEEN_URL,
-      ),
-    ).toHaveLength(0);
-
-    // Shopify Location completes last. Combined readiness now moves
-    // false → true even though zonesConfigured itself never changed.
-    await h.transitionLocationMapped(true);
-
-    await expectCoach();
-
-    expect(opens.filter(Boolean)).toHaveLength(1);
-
-    await waitFor(() =>
-      expect(h.client.getQueryData(FLAGS)).toMatchObject({
-        [SEEN]: true,
-      }),
-    );
-
-    expect(
-      (axiosInstance.post as jest.Mock).mock.calls.filter(
-        ([url]) => url === SEEN_URL,
-      ),
-    ).toHaveLength(1);
-
-    // Dismissal retires only the coach; it performs no opening-count work.
-    fireEvent.click(
-      screen.getAllByRole('button', { name: 'Dismiss' })[0],
-    );
-    await tick();
-
-    noHandoff();
-    expect(isOpen()).toBe(true);
-    noExecution();
-
-    // A later false → true replay in the same mount must not raise or
-    // persist the handoff a second time.
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Close Ops Console' }),
-    );
-    await tick(800);
-
-    await h.transitionLocationMapped(false);
-    await h.transitionLocationMapped(true);
-    await tick(800);
-
-    expect(isOpen()).toBe(false);
-    noHandoff();
-
-    expect(opens.filter(Boolean)).toHaveLength(1);
-
-    expect(
-      (axiosInstance.post as jest.Mock).mock.calls.filter(
-        ([url]) => url === SEEN_URL,
-      ),
-    ).toHaveLength(1);
-
-    noExecution();
-  });
 });
 
-describe('GH-1183 one-time canonical map→count handoff', () => {
-  it('false→true never reopens the console; the merchant opening it sees Count once, dismisses without execution, and keeps the manual trigger', async () => {
-    const h = await mount(); expect(isOpen()).toBe(false);
+describe('D4 map readiness does not advance onboarding by itself', () => {
+  it('the first mapped location neither opens the console nor raises a Count coach, and Count stays available', async () => {
+    const h = await mount();
     await h.transition(true); await tick(800);
-    expect(isOpen()).toBe(false); expect(opens.filter(Boolean)).toHaveLength(0);
-    await expectCoach();
-    expect(opens.filter(Boolean)).toHaveLength(1);
-    await waitFor(() => expect(h.client.getQueryData(FLAGS)).toMatchObject({ [SEEN]: true }));
-    expect((axiosInstance.post as jest.Mock).mock.calls.filter(([url]) => url === SEEN_URL)).toHaveLength(1);
-    const readyBefore = h.client.getQueryData(READY);
-    // Both responsive renderings share dismissal; choose the first coach control.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]); await tick();
-    noHandoff(); expect(isOpen()).toBe(true); noExecution();
-    expect(h.client.getQueryData(READY)).toEqual(readyBefore);
-    expect(within(screen.getByTestId('ops-row-setup:first-entry-count')).getByRole('button', { name: 'Start opening count' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Close Ops Console' })); await tick(800);
-    await h.transition(true); await h.transition(false); await h.transition(true); await tick(800);
-    expect(isOpen()).toBe(false); noHandoff(); expect(opens.filter(Boolean)).toHaveLength(1);
+    expect(isOpen()).toBe(false);
+    await expectCountOfferedWithoutCoach();
+    expect((axiosInstance.post as jest.Mock).mock.calls.filter(([url]) => url === SEEN_URL)).toHaveLength(0);
+  });
+  it('Shopify Location becoming mapped last raises no Count coach either', async () => {
+    const h = await mount({ initial: true, externalLocationMapped: false });
+    await h.transitionLocationMapped(true);
+    await expectCountOfferedWithoutCoach();
+  });
+  it('an already open console keeps its view when the first location appears', async () => {
+    const h = await mount();
     fireEvent.click(screen.getByRole('button', { name: /Ops Console/ })); await tick();
-    expect(isOpen()).toBe(true); noHandoff(); noExecution();
-  });
-  it('initial true is only a baseline, not a handoff', async () => {
-    await mount({ initial: true }); await tick(800); expect(isOpen()).toBe(false); noHandoff(); noExecution();
-  });
-  it('loading→true does not fabricate a false baseline', async () => {
-    const h = await mount({ pendingReadiness: true }); noHandoff();
-    await h.resolveInitial(true); await tick(800); expect(isOpen()).toBe(false); noHandoff();
-  });
-  it('missing readiness signal→true does not fabricate a false baseline', async () => {
-    const h = await mount({ initial: null }); await h.transition(true); await tick(800); expect(isOpen()).toBe(false); noHandoff();
-  });
-  it('false→refetch loading→true preserves the valid edge', async () => {
-    const h = await mount(); await h.refetchThroughLoading(true); await expectCoach();
-    expect(opens.filter(Boolean)).toHaveLength(1);
-  });
-  it('preserves an edge while server flags are pending, without presenting early', async () => {
-    const h = await mount({ pendingFlags: true }); await h.transition(true); await tick(800);
-    expect(isOpen()).toBe(false); noHandoff();
-    await h.resolveFlags(); await expectCoach();
-  });
-  it('preserves an edge while Count progress is pending, then coaches the actionable row', async () => {
-    const h = await mount({ pendingProgress: true }); await h.transition(true); noHandoff();
-    await h.resolveProgress(); await expectCoach();
-  });
-  it('server seen flag suppresses edges across fresh remounts', async () => {
-    const h = await mount({ flags: { [INTRO]: true, [SEEN]: true } });
-    await h.transition(true); await tick(800); noHandoff(); expect(isOpen()).toBe(false);
-    h.unmount();
-    const remount = await mount({ flags: { [INTRO]: true, [SEEN]: true } });
-    await remount.transition(true); await tick(800); noHandoff(); expect(isOpen()).toBe(false);
-  });
-  it('already-open HISTORY/collapsed SETUP is brought to visible Count without a close/reopen', async () => {
-    const h = await mount(); fireEvent.click(screen.getByRole('button', { name: /Ops Console/ })); await tick();
-    fireEvent.click(screen.getByTestId('ops-first-entry-setup-toggle'));
     fireEvent.click(screen.getByRole('tab', { name: 'HISTORY' }));
-    await h.transition(true); await expectCoach();
-    expect(opens).toEqual([false, true]);
+    await h.transition(true); await tick(800);
+    expect(screen.getByRole('tab', { name: 'HISTORY' })).toHaveAttribute('aria-selected', 'true');
+    noHandoff(); noExecution();
   });
-  it('Ctrl+K search intent wins and the pending handoff becomes eligible after search exits', async () => {
-    const h = await mount(); fireEvent.keyDown(window, { key: 'k', ctrlKey: true }); await tick();
-    const input = screen.getByTestId('ops-global-search-input'); expect(input).toHaveFocus();
-    fireEvent.change(input, { target: { value: 'merchant query' } });
-    await h.transition(true); await tick(800); noHandoff(); expect(input).toHaveFocus(); expect(input).toHaveValue('merchant query');
-    fireEvent.keyDown(input, { key: 'Escape' }); // clear query
-    fireEvent.keyDown(input, { key: 'Escape' }); // leave search intent
-    await expectCoach();
-  });
-  it('pending first-contact intro gets its own moment before Count coaching', async () => {
-    const h = await mount({ flags: {} }); await h.transition(true); noHandoff();
-    await tick(OPS_CONSOLE_AUTO_OPEN_DELAY_MS);
-    expect(screen.getByTestId('ops-first-contact-spotlight')).toBeInTheDocument(); noHandoff();
-    fireEvent.click(within(screen.getByTestId('ops-first-contact-spotlight')).getByRole('button', { name: 'Dismiss' }));
-    await expectCoach();
-  });
-  it('mature mode never arms a handoff', async () => {
-    const h = await mount({ firstEntry: false }); await h.transition(true); await tick(800);
-    noHandoff(); expect(isOpen()).toBe(false); noExecution();
-  });
-  it('failed persistence does not claim durable seen state, while local consumption prevents repetition', async () => {
-    const h = await mount({ persistFails: true }); await h.transition(true); await expectCoach(); await tick();
-    expect(h.client.getQueryData<Record<string, boolean>>(FLAGS)?.[SEEN]).not.toBe(true);
-    expect(h.flags[SEEN]).not.toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Close Ops Console' })); await tick(800);
-    await h.transition(false); await h.transition(true); await tick(800); noHandoff(); expect(isOpen()).toBe(false);
+  it('later map edits after a completed opening count do not restart onboarding', async () => {
+    const h = await mount({ firstEntry: false, initial: true });
+    await h.transition(false); await h.transition(true); await tick(800);
+    expect(isOpen()).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: /Ops Console/ })); await tick();
+    expect(screen.queryByTestId('ops-first-entry-setup-toggle')).not.toBeInTheDocument();
+    noHandoff(); noExecution();
   });
 });
 

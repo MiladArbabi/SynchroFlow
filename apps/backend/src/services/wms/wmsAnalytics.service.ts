@@ -1,7 +1,8 @@
+import { AWAITING_HANDOVER_SQL, departedWithin } from './outboundPopulations.js';
 import { Knex } from 'knex';
 import crypto from 'crypto';
 import { withTenant } from '@lasyncro/backend-core/db.js';
-import { getShopClock, hoursUntilCpt, startOfShopDay } from '../shop/shopClock.service.js';
+import { getShopClock, readCarrierCutoff, readShopDay } from '../shop/shopClock.service.js';
 
 function sha256(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -57,47 +58,53 @@ export async function getLiveCapacity(shopId: number, knex: Knex) {
       .first('timezone');
     const shopTimezone: string | null = shopRow?.timezone ?? null;
 
-    const startOfDay = startOfShopDay(shopTimezone);
+    // Null when the timezone cannot be read: every figure of today is then unknown, not one of the UTC day.
+    const shopDay = readShopDay(shopTimezone);
     // Canonical fulfilled-today (matches Orders module) split by fulfillment path.
     // WMS-scanned = fulfilled AND has a WMS 'shipped' warehouse-status row today.
     // Legacy/Shopify = fulfilled today with no WMS shipped row.
-    const fulfilledTodayRow = await trx('order_fulfillment_status')
+    const fulfilledTodayRow = shopDay && await trx('order_fulfillment_status')
       .where('status', 'fulfilled')
-      .where('fulfilled_at', '>=', startOfDay)
+      .where('fulfilled_at', '>=', shopDay.start)
       .count('* as count')
       .first();
-    const shippedViaWmsRow = await trx('order_warehouse_status')
-      .where('status', 'shipped')
-      .where('status_updated_at', '>=', startOfDay)
-      .count('* as count')
-      .first();
-    const fulfilledTotal = Number(fulfilledTodayRow?.count ?? 0);
-    const shippedViaWms = Number(shippedViaWmsRow?.count ?? 0);
-    const shippedViaLegacy = Math.max(0, fulfilledTotal - shippedViaWms);
+    // The certified population of Overview's "Shipped from floor": when it left, not when its row last changed.
+    // Orders waiting for the carrier are read in the same query: an order is in one of the two, never in both.
+    const departedToday = departedWithin(shopDay);
+    const dispatchRow = await trx('order_warehouse_status as ows')
+      .join('orders as o', 'o.lasyncro_order_id', 'ows.lasyncro_order_id')
+      .where('o.shop_id', shopId)
+      .select(
+        trx.raw(`COUNT(*) FILTER (WHERE ${departedToday.sql}) AS departed`, departedToday.bindings),
+        trx.raw(`COUNT(*) FILTER (WHERE ${AWAITING_HANDOVER_SQL}) AS awaiting`),
+      )
+      .first() as any;
+    const fulfilledTotal = shopDay ? Number(fulfilledTodayRow?.count ?? 0) : null;
+    const shippedViaWms = shopDay ? Number(dispatchRow?.departed ?? 0) : null;
+    const shippedViaLegacy = fulfilledTotal !== null && shippedViaWms !== null ? Math.max(0, fulfilledTotal - shippedViaWms) : null;
 
     const settings = await trx('shop_operational_settings')
       .where('shop_id', shopId)
       .first('daily_cpt_local');
     const cptLocal: string | null = settings?.daily_cpt_local ?? null;
 
-    const hoursToCpt: number | null = hoursUntilCpt(cptLocal, shopTimezone);
+    const cutoff = readCarrierCutoff(cptLocal, shopTimezone);
 
     // SRC-05c: operator_schedules.start_time/end_time are also bare wall-clock
     // values. Matching them against server-local time offset every shift window
-    // by the same amount — and operatorsOnShift is the OTHER term in the
-    // required_uph formula, so the two errors compounded.
+    // by the same amount — and miscounted who is on shift.
     const shopClock = getShopClock(shopTimezone);
     const weekday = shopClock.weekday;
     const currentTime = shopClock.hhmm;
 
-    const onShiftRows = await trx('operator_schedules')
+    const onShiftRows = shopDay && await trx('operator_schedules')
       .where('shop_id', shopId)
       .where('weekday', weekday)
       .where('start_time', '<=', currentTime)
       .where('end_time', '>=', currentTime)
       .whereNull('effective_to')
       .select('user_id');
-    const operatorsOnShift = onShiftRows.length;
+    const operatorsOnShift = onShiftRows ? onShiftRows.length : null;
 
     const activePickRows = await trx('pick_batches')
       .where('shop_id', shopId)
@@ -146,25 +153,9 @@ export async function getLiveCapacity(shopId: number, knex: Knex) {
       (pipeline['packing'] ?? 0) +
       (pipeline['packed'] ?? 0);
 
-    const avgUnitsRow = await trx('pick_batches')
-      .where('shop_id', shopId)
-      .where('pick_completed_at', '>=', thirtyDaysAgo)
-      .whereNotNull('pick_completed_at')
-      .select(trx.raw('AVG(total_units::float / NULLIF(total_line_items, 0)) as avg_units'))
-      .first() as any;
-    const avgUnitsPerOrder = Math.max(1, Number(avgUnitsRow?.avg_units ?? 1));
-
-    let requiredUph: number | null = null;
-    if (hoursToCpt && hoursToCpt > 0 && operatorsOnShift > 0) {
-      requiredUph = Math.round(((unfulfilled * avgUnitsPerOrder) / (operatorsOnShift * hoursToCpt)) * 10) / 10;
-    }
-
-    let onTrack: 'green' | 'amber' | 'red' | null = null;
-    if (liveUph !== null && requiredUph !== null && requiredUph > 0) {
-      if (liveUph >= requiredUph) onTrack = 'green';
-      else if (liveUph >= requiredUph * 0.9) onTrack = 'amber';
-      else onTrack = 'red';
-    }
+    // MAP-05 P6-B: no required rate and no on-track judgement. What is open is counted in orders of which nobody has counted the
+    // units still to pick; part of them is picked or packed already, and a schedule does not say who picks. The live rate is
+    // picking only. The keys stay for readers of this answer and are always null.
 
     return {
       pipeline: {
@@ -176,15 +167,20 @@ export async function getLiveCapacity(shopId: number, knex: Knex) {
       },
       operators_on_shift: operatorsOnShift,
       active_operators: activeOperators.size,
-      cpt_local: cptLocal,
-      hours_to_cpt: hoursToCpt !== null ? Math.round(hoursToCpt * 100) / 100 : null,
+      /** The cutoff with its state, for every reader. The two fields below stay for older ones. */
+      carrier_cutoff: cutoff,
+      // A cutoff that cannot be placed in time is left out: with only the time, a reader would take it for passed.
+      cpt_local: cutoff.state === 'upcoming' || cutoff.state === 'passed' ? cptLocal : null,
+      hours_to_cpt: cutoff.minutes_left !== null ? Math.round((cutoff.minutes_left / 60) * 100) / 100 : null,
       live_uph: liveUph,
-      required_uph: requiredUph,
+      required_uph: null as number | null,
       standard_uph: standardUph,
-      on_track: onTrack,
+      on_track: null as 'green' | 'amber' | 'red' | null,
       shipped_today: fulfilledTotal,
       shipped_via_wms: shippedViaWms,
       shipped_via_legacy: shippedViaLegacy,
+      /** Packed orders the carrier has not taken: with shipped_via_wms, the orders there are to dispatch. */
+      awaiting_handover: Number(dispatchRow?.awaiting ?? 0),
       unfulfilled_orders: unfulfilled,
     };
   });
@@ -677,6 +673,7 @@ export async function getDisplayZones(shopId: number, knex: Knex) {
         'depth',
         'rack_levels',
         'zone_type',
+        'dock_face',
       );
   });
 }

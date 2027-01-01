@@ -32,7 +32,7 @@ import crypto from 'crypto';
 import { createApp } from 'api-src/bootstrap/express';
 import db, { withTenant, systemTransaction, setTenantContext } from '@lasyncro/backend-core/db.js';
 import { createTenantShop } from '@lasyncro/backend-core/services/pre-tenant.service.js';
-import * as shopResolutionModule from '@lasyncro/backend-core/services/shop-resolution.service.js';
+import * as effectiveAccessModule from '@lasyncro/backend-core/services/effective-access.service.js';
 import { generateDisplayToken } from 'api-src/services/wms/wmsAnalytics.service';
 
 const app = createApp();
@@ -217,8 +217,8 @@ describe('GH-1219 WMS display token — current commercial boundary', () => {
     await setCurrentTier('core');
     const before = await readLastSeenAt();
 
-    jest
-      .spyOn(shopResolutionModule, 'resolveTierForShop')
+    const lookup = jest
+      .spyOn(effectiveAccessModule, 'resolveEffectiveAccessForShop')
       .mockRejectedValue(new Error('gh1219_simulated_commercial_state_failure'));
 
     const display = await getDisplay();
@@ -230,5 +230,7 @@ describe('GH-1219 WMS display token — current commercial boundary', () => {
     expect(heartbeat.status).toBe(503);
     expect(heartbeat.body.error).toBe('COMMERCIAL_STATE_UNAVAILABLE');
     expect(await readLastSeenAt()).toEqual(before);
+    // Both requests failed in the lookup the controller really uses.
+    expect(lookup).toHaveBeenCalledTimes(2);
   });
 });

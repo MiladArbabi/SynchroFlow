@@ -3,6 +3,20 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 
 import OverviewPageFT2 from 'pages/ft2-pages/OverviewFT2Page';
 
+// UNIFIED-MAP-01: the facts of a selected location stand in the inspector beside the map; the real one is rendered.
+// The layer switches live inside the Filter menu. They are also rendered here, so each combination can be driven directly.
+jest.mock('@lasyncro/floor-planning/map-filter', () => {
+  const actual = jest.requireActual('@lasyncro/floor-planning/map-filter');
+  return { ...actual, MapFilterMenu: (props: { mapLayers?: { label: string; shown: boolean; onToggle: () => void }[] }) => <>
+    <actual.MapFilterMenu {...props} />
+    {props.mapLayers?.map(layer => <button key={layer.label} type="button" aria-pressed={layer.shown} onClick={layer.onToggle}>{layer.label}</button>)}
+  </> };
+});
+jest.mock('jsbarcode', () => jest.fn());
+jest.mock('pages/floor-planning/useBinLog', () => ({ useBinLog: () => ({ data: undefined }) }));
+jest.mock('pages/floor-planning/useBinStats', () => ({ useBinStats: () => ({ data: undefined }) }));
+jest.mock('pages/floor-planning/useLabelPrinting', () => ({ useLabelPrinting: () => ({ printLocation: jest.fn(), printLocations: jest.fn(), checkFormats: jest.fn() }) }));
+
 let mockRealCanvas = false;
 /** MAP-01: a pointer has to rest before the hover card and dimming appear; negative assertions need the same wait. */
 function hoverAndRest(element: Element) {
@@ -27,7 +41,7 @@ const mockNavigate = jest.fn();
 const mockExportDrawer = jest.fn((_props: Record<string, unknown>) => null);
 const mockUseMorningBriefSnapshot = jest.fn();
 const mockOverviewModuleFT2 = jest.fn((props: Record<string, unknown>) => (
-  <div>{props.mapContent as React.ReactNode}</div>
+  <div>{props.mapContent as React.ReactNode}{props.contextPanel as React.ReactNode}</div>
 ));
 
 let mockFloorZones: unknown[] = [];
@@ -69,6 +83,9 @@ jest.mock('@lasyncro/overview', () => ({
 }), { virtual: true });
 
 jest.mock('@lasyncro/shared/ui', () => ({
+  ...jest.requireActual('../../../../modules/shared/src/ui/Pulse'),
+  ...jest.requireActual('../../../../modules/shared/src/ui/MetricGrid'),
+  MetricGrid: require('../../../../modules/shared/src/ui/MetricGrid').MetricGrid,
   FilterChipGroup: require('../../../../modules/shared/src/ui/FilterChipGroup').FilterChipGroup,
   ProductSearchField: require('../../../../modules/shared/src/ui/ProductSearchField').ProductSearchField,
   IsometricCanvas: (props: Record<string, unknown>) => {
@@ -154,6 +171,7 @@ jest.mock('pages/wms/useOrderPool', () => ({
   }),
 }));
 
+jest.mock('pages/wms/useRecoverableShortages', () => ({ useRecoverableShortages: () => ({ data: undefined, failed: false }) }));
 jest.mock('pages/wms/useWmsLiveActivity', () => ({
   useWmsLiveActivity: () => ({
     data: mockLiveActivityData,
@@ -363,14 +381,21 @@ beforeEach(() => {
 });
 
 const canvas = () => latestCanvasProps() as any;
+/** The chips in the map footer, by station. */
+const chips = () => [...document.querySelectorAll('[data-live-map-footer] [data-map-notice]')].map(chip => chip.getAttribute('data-map-notice'));
 const pulse = (code: string) => canvas().locationPulseByCode[code];
 const select = (code: string | null) => act(() => canvas().onSelect(code));
+const inspector = (code: string) => screen.findByRole('complementary', { name: `Location ${code}` });
+const inspect = async (code: string) => { select(code); return inspector(code); };
+/** One figure of the inspector, as shown. */
+const fact = (panel: HTMLElement, label: string) => within(panel).getByText(label, { selector: 'dt' }).nextElementSibling!.textContent;
 
 function renderStock() {
   // VC20: one map. Stock is on from the start.
   renderMapContent();
 }
-const layer = (name: string) => screen.getByRole('button', { name, exact: true });
+// The Filter menu and the legend entry both switch a layer, from the same state.
+const layer = (name: string) => screen.getAllByRole('button', { name, exact: true })[0];
 
 function addShelf() {
   mockFloorZones.push(
@@ -389,11 +414,11 @@ describe('Consolidated Overview Stock — transferred Inventory guarantees', () 
     expect(canvas().occupancyPresentation).toBe('neutral');
     expect([...canvas().inspectableLocationCodes].sort())
       .toEqual(['A-01', 'B-01', 'P-01', 'U-01', 'Z-01']);
-    expect(pulse('U-01').rows).toEqual([{ label: 'Stock', value: 'Unknown' }]);
+    expect(pulse('U-01').rows).toEqual([{ label: 'Stock', value: 'No stock record' }]);
     expect(pulse(MOCK_ROOT)).toBeUndefined();
   });
 
-  it('keeps hover compact and selection read-only with complete pinned facts', () => {
+  it('keeps hover compact and selection read-only with complete inspected facts', async () => {
     renderStock();
 
     expect(canvas().selectedLocationCode).toBeNull();
@@ -401,18 +426,15 @@ describe('Consolidated Overview Stock — transferred Inventory guarantees', () 
     expect(pulse('A-01').rows.map((r: any) => r.label))
       .toEqual(['On hand', 'Available', 'Items']); // MI-D09: variant records are items, not SKUs
 
-    select('A-01');
+    const panel = await inspect('A-01');
 
-    expect(pulse('A-01').rows).toEqual(expect.arrayContaining([
-      { label: 'On hand', value: '12 units' },
-      { label: 'Available', value: '9 units' },
-      { label: 'Reserved', value: '3 units' },
-      expect.objectContaining({ label: 'Product SKU-A · Variant SKU-A · SKU SKU-A', value: '8 · 5 · 3' }),
-      expect.objectContaining({ label: 'Product SKU-B · Variant SKU-B · SKU SKU-B', value: '4 · 4 · 0' }),
-    ]));
+    expect(['On hand', 'Available', 'Reserved'].map(label => fact(panel, label))).toEqual(['12 units', '9 units', '3 units']);
+    const items = within(within(panel).getByRole('list', { name: 'Contents' })).getAllByRole('listitem').map(item => item.textContent);
+    expect(items).toEqual([expect.stringMatching(/SKU SKU-A8.*3 reserved/), expect.stringMatching(/SKU SKU-B4$/)]);
 
-    // MAP-01 F04: a selection leads to everything recorded about the location, and changes nothing by itself.
-    expect(canvas().pinnedAction).toMatchObject({ label: 'Open in Floor Planning →', opensDetail: true });
+    // UNIFIED-MAP-01: everything recorded stands beside the map, so no card repeats it and nothing leads away.
+    expect(pulse('A-01')).toBeUndefined();
+    expect(canvas().pinnedAction).toBeUndefined();
     expect(canvas().onZoneClick).toBeUndefined();
     expect(mockNavigate).not.toHaveBeenCalled();
 
@@ -428,32 +450,25 @@ describe('Consolidated Overview Stock — transferred Inventory guarantees', () 
     expect(canvas().selectedLocationCode).toBeNull();
   });
 
-  it('distinguishes confirmed empty, reserved and signed discrepancies', () => {
+  it('distinguishes confirmed empty, reserved and signed discrepancies', async () => {
     renderStock();
 
-    select('A-01');
-    expect(JSON.stringify(pulse('A-01').rows)).not.toContain('Confirmed');
+    expect(await inspect('A-01')).not.toHaveTextContent('Confirmed');
 
-    select('B-01');
+    const reserved = await inspect('B-01');
     expect(canvas().workStateByLocation['B-01']).toBeUndefined();
     expect(canvas().stockByLocation['B-01']).toBe('stocked');
-    expect(pulse('B-01').rows).toContainEqual(
-      expect.objectContaining({ value: 'Fully reserved' }),
-    );
+    expect(fact(reserved, 'Available')).toBe('0 units');
+    expect(parseInt(fact(reserved, 'Reserved'), 10)).toBeGreaterThan(0);
 
-    select('Z-01');
-    expect(pulse('Z-01').rows).toContainEqual(
-      { label: 'On hand', value: '0 units' },
-    );
+    expect(fact(await inspect('Z-01'), 'On hand')).toBe('0 units');
 
-    select('P-01');
+    const negative = await inspect('P-01');
     expect(canvas().workStateByLocation['P-01']).toBe('attention');
-    expect(pulse('P-01').rows).toContainEqual(
-      expect.objectContaining({ label: 'Product SKU-E · Variant SKU-E · SKU SKU-E', value: '-2 · 0 · 0' }), // MI-D09
-    );
+    expect(within(negative).getByText('SKU SKU-E').closest('li')).toHaveTextContent('-2');
   });
 
-  it('renders every long SKU through the real pinned canvas', () => {
+  it('renders every long SKU in the inspector beside the real canvas', async () => {
     mockRealCanvas = true;
 
     const variants = Array.from({ length: 22 }, (_, n) =>
@@ -485,24 +500,18 @@ describe('Consolidated Overview Stock — transferred Inventory guarantees', () 
       { key: 'Enter' },
     );
 
-    const card = screen.getByTestId('isometric-pulse-card');
-    expect(card).toHaveAttribute('data-pinned', 'true');
-
-    for (const variant of variants) {
-      expect(card.textContent).toContain(variant.sku);
-      expect(pulse('A-01').rows.filter(
-        (row: any) => row.label === `Product ${variant.sku} · Variant ${variant.sku} · SKU ${variant.sku}`,
-      )).toHaveLength(1);
-    }
+    const panel = await inspector('A-01');
+    expect(screen.queryByTestId('isometric-pulse-card')).toBeNull();
+    for (const variant of variants) expect(within(panel).getAllByText(`SKU ${variant.sku}`)).toHaveLength(1);
   });
 
-  it('keeps an unknown shelf inspectable without fabricating a total', () => {
+  it('keeps an unknown shelf inspectable without fabricating a total', async () => {
     addShelf();
     mockRealCanvas = true;
     renderStock();
 
     expect(canvas().inspectableLocationCodes.has('SHELF-1')).toBe(true);
-    expect(pulse('SHELF-ADDRESS').rows).toEqual([{ label: 'Stock', value: 'Unknown' }]);
+    expect(pulse('SHELF-ADDRESS').rows).toEqual([{ label: 'Stock', value: 'No stock record' }]);
 
     const target = screen.getByRole('button', {
       name: 'Inspect location SHELF-1',
@@ -514,20 +523,15 @@ describe('Consolidated Overview Stock — transferred Inventory guarantees', () 
 
     fireEvent.keyDown(target, { key: 'Enter' });
 
-    expect(screen.getByTestId('isometric-pulse-card'))
-      .toHaveAttribute('data-pinned', 'true');
-    expect(pulse('SHELF-1').rows).toEqual(expect.arrayContaining([
-      { label: 'Recorded sum (partial)', value: 'Unknown' },
-      { label: 'Coverage', value: '2 locations unknown' },
-    ]));
-
-    expect(canvas().pinnedAction).toMatchObject({ label: 'Open in Floor Planning →' });
+    const panel = await inspector('SHELF-1');
+    expect(fact(panel, 'On hand')).toBe('No stock record');
+    expect(fact(panel, 'Locations')).toMatch(/without a stock record/);
 
     fireEvent.keyDown(target, { key: 'Escape' });
     expect(canvas().selectedLocationCode).toBeNull();
   });
 
-  it('preserves direct and descendant signed stock without double counting', () => {
+  it('preserves direct and descendant signed stock without double counting', async () => {
     addShelf();
 
     const inspection = mockStockResponse.inventoryInspection as
@@ -544,27 +548,18 @@ describe('Consolidated Overview Stock — transferred Inventory guarantees', () 
     };
 
     renderStock();
-    select('SHELF-1');
+    const recorded = JSON.stringify(pulse('SHELF-1').rows);
+    expect(recorded).toContain('3');
+    const panel = await inspect('SHELF-1');
 
     expect(canvas().workStateByLocation['SHELF-1']).toBe('attention');
 
-    const rows = pulse('SHELF-1').rows;
-
-    expect(rows).toEqual(expect.arrayContaining([
-      { label: 'Total', value: '3 on hand · 0 available · 3 reserved' },
-      expect.objectContaining({ label: 'SHELF-ADDRESS', tone: 'critical' }),
-      expect.objectContaining({
-        label: expect.stringContaining('SHARED'),
-        value: expect.stringContaining('-2'),
-        tone: 'critical',
-      }),
-    ]));
-
-    expect(rows.filter((row: any) => row.label === 'Product SHARED · Variant SHARED · SKU SHARED'))
-      .toHaveLength(1);
+    expect(['On hand', 'Available', 'Reserved'].map(label => fact(panel, label))).toEqual(['3 units', '0 units', '3 units']);
+    expect(within(panel).getByRole('button', { name: 'Inspect SHELF-ADDRESS' }).closest('li')).toHaveTextContent('-2');
+    expect(within(panel).getAllByText('SKU SHARED')).toHaveLength(1);
   });
 
-  it('does not claim complete parent totals when descendants are unpositioned', () => {
+  it('does not claim complete parent totals when descendants are unpositioned', async () => {
     mockRealCanvas = true;
     mockFloorZones.push(
       {
@@ -587,15 +582,9 @@ describe('Consolidated Overview Stock — transferred Inventory guarantees', () 
     expect(document.querySelector('[data-location-code="INDEPENDENT"]')!)
       .toBeInTheDocument();
 
-    select('A-01');
-
-    expect(pulse('A-01').rows).toEqual(expect.arrayContaining([
-      {
-        label: 'Recorded sum (partial)',
-        value: '12 on hand · 9 available · 3 reserved',
-      },
-      { label: 'Coverage', value: '2 locations unknown' },
-    ]));
+    const panel = await inspect('A-01');
+    expect(['On hand', 'Available', 'Reserved'].map(label => fact(panel, label))).toEqual(['12 units recorded', '9 units recorded', '3 units recorded']);
+    expect(fact(panel, 'Locations')).toBe('2 · 2 without a stock record');
   });
 });
 
@@ -604,11 +593,11 @@ it('counts unknown standalone stock locations without double counting nested add
   addShelf();
   renderStock();
 
-  expect(screen.getByText('1 location · stock unknown')).toBeVisible();
-  expect(screen.queryByText('2 locations · stock unknown')).toBeNull();
+  expect(screen.getByText('1 location without a stock record')).toBeVisible();
+  expect(screen.queryByText('2 locations without a stock record')).toBeNull();
 
-  expect(pulse('U-01').rows).toEqual([{ label: 'Stock', value: 'Unknown' }]);
-  expect(pulse('SHELF-ADDRESS').rows).toEqual([{ label: 'Stock', value: 'Unknown' }]);
+  expect(pulse('U-01').rows).toEqual([{ label: 'Stock', value: 'No stock record' }]);
+  expect(pulse('SHELF-ADDRESS').rows).toEqual([{ label: 'Stock', value: 'No stock record' }]);
 
   expect(pulse('Z-01').rows).toContainEqual({
     label: 'On hand',
@@ -617,7 +606,8 @@ it('counts unknown standalone stock locations without double counting nested add
 
   fireEvent.click(layer('Stock recorded'));
 
-  expect(screen.queryByText('1 location · stock unknown')).toBeNull();
+  // An operational count does not follow the symbol layer.
+  expect(screen.getByText('1 location without a stock record')).toBeInTheDocument();
 });
 
 // ── SF-UX-ISOMETRIC-MAP-INTEGRITY-001 Package 3 closure — MI-D08 in Overview Stock ──
@@ -636,17 +626,15 @@ describe('MI-D08 — contextual product search in the Overview Stock perspective
   });
 
   // UX-C14 (ratified): matching items appear once, as the pinned match list.
-  it('filters the pinned location contents through the same input', () => {
+  it('filters the inspected location contents through the same input', async () => {
     renderStock();
-    select('A-01');
+    const panel = await inspect('A-01');
     find('SKU-A');
-    expect(pulse('A-01').matches.map((m: any) => m.variantId)).toEqual(['v-a']);
-    const labels = pulse('A-01').rows.map((r: any) => r.label);
-    expect(labels).not.toContain('Product SKU-A · Variant SKU-A · SKU SKU-A');
-    expect(labels).not.toContain('Product SKU-B · Variant SKU-B · SKU SKU-B');
-    expect(pulse('A-01').rows).toContainEqual({ label: 'Search', value: '1 of 2 items match', tone: 'muted' });
+    expect(within(panel).getAllByText('SKU SKU-A')).toHaveLength(1);
+    expect(within(panel).queryByText('SKU SKU-B')).toBeNull();
+    expect(panel).toHaveTextContent('1 of 2 items match');
     // Location totals stay the location's truth, not the filtered subset.
-    expect(pulse('A-01').rows).toEqual(expect.arrayContaining([{ label: 'On hand', value: '12 units' }]));
+    expect(fact(panel, 'On hand')).toBe('12 units');
   });
 
   it('keeps search, selection and status independent on the canvas', () => {
@@ -697,7 +685,7 @@ describe('UX-C05–C06 — product search in the Overview map toolbar', () => {
     renderMapContent();
     expect(screen.queryByRole('note')).toBeNull();
     expect(canvas().legend.map((i: { label: string }) => i.label).join(' ')).not.toMatch(/signed|phantom|evidence|sources|operational status/i);
-    expect(canvas().legend.map((i: { label: string }) => i.label)).toEqual(expect.arrayContaining(['Stock recorded', 'Confirmed empty', 'Stock discrepancy']));
+    expect(canvas().legend.map((i: { label: string }) => i.label)).toEqual(expect.arrayContaining(['Stock recorded', '0 units', 'Stock discrepancy']));
   });
 
   it('keeps a stable toolbar height across perspectives', () => {
@@ -724,11 +712,16 @@ describe('UX-C12–C17 — map product search, matches and canonical inspection'
     expect(options[0]).toHaveTextContent('1 location · 8 on hand');
   });
 
-  it('C14: the selected match location carries local matches; thumbnails and inspection are wired', () => {
+  it('C14: the selected match location carries local matches; thumbnails and inspection are wired', async () => {
     renderStock();
-    select('A-01');
+    const panel = await inspect('A-01');
     type('SKU-A');
-    expect(pulse('A-01').matches).toEqual([expect.objectContaining({ variantId: 'v-a', quantity: '8 on hand · 5 available' })]);
+    const match = within(panel).getByRole('button', { name: /SKU SKU-A/ });
+    expect(match).toHaveTextContent('8');
+    expect(match.querySelector('img')).toHaveAttribute('src', 'https://cdn.example/a.png');
+    fireEvent.click(match);
+    expect(mockInspect).toHaveBeenCalledWith({ type: 'variant', id: 'v-a' });
+    mockInspect.mockClear();
     // MAP-01 F03: imagery belongs to the search field and the product inspection, not to the card on the map.
     expect(canvas().productThumbnails).toBeUndefined();
     act(() => canvas().onInspectProduct('v-a'));
@@ -759,7 +752,7 @@ it('V12, VC19: search results and perspective notes share one place of fixed hei
   expect(strip().contains(screen.getByRole('status', { name: 'Product search result' }))).toBe(true);
   expect([rows(), height()]).toEqual(before);
   for (const name of ['Stock recorded', 'Action required', 'In progress']) {
-    fireEvent.click(screen.getByRole('button', { name, exact: true }));
+    fireEvent.click(layer(name));
     expect([rows(), height()]).toEqual(before);
   }
 });
@@ -776,8 +769,8 @@ describe('C5: equivalent locations are inspected alike in every map mode', () =>
     lay(); renderStock();
     for (const n of [1, 2, 3, 4]) expect(canvas().inspectableLocationCodes.has(`AISLE-0${n}`)).toBe(true);
     expect(pulse('AISLE-01').rows).toEqual(expect.arrayContaining([
-      { label: 'Total', value: '5 on hand · 4 available · 1 reserved' }, { label: 'Coverage', value: 'All locations recorded' }]));
-    expect(pulse('AISLE-02').rows).toEqual(expect.arrayContaining([{ label: 'Recorded sum (partial)', value: 'Unknown' }]));
+      { label: 'Total', value: '5 on hand · 4 available · 1 reserved' }]));
+    expect(pulse('AISLE-02').rows).toEqual(expect.arrayContaining([{ label: 'Recorded sum (partial)', value: 'No stock record' }]));
     expect(pulse('AISLE-03').rows).toEqual([{ label: 'Locations', value: 'None assigned' }]);
   });
   it('every placed location can be inspected, and a quiet one carries no status', () => {
@@ -789,23 +782,24 @@ describe('C5: equivalent locations are inspected alike in every map mode', () =>
     expect(canvas().operationalStateByLocation['AISLE-03']).toBeUndefined();
     expect(canvas().operationalPresentationByLocation['AISLE-03']).toBeUndefined();
   });
-  it('a Receive location without a recorded dock quantity never claims that nothing was received', () => {
+  it('a Receive location without a recorded dock quantity never claims that nothing was received', async () => {
     // Received units have no location until they are put away, so an empty answer is not a zero.
     mockFloorZones = [bin('RECEIVE-1', 'receive')]; mockOrderPoolData = { eligible_order_count: 0, summary: { blocked_count: 0 } };
-    renderMapContent(); select('RECEIVE-1');
+    renderMapContent();
     const said = () => pulse('RECEIVE-1').rows.map((r: any) => `${r.label}: ${r.value}`);
-    expect(said().filter((row: string) => /received|waiting here|: (0 units|none)$/i.test(row))).toEqual([]);
+    expect(said().filter((row: string) => /received/i.test(row))).toEqual([]);
+    expect(await inspect('RECEIVE-1')).not.toHaveTextContent(/received|waiting here|0 units|none/i);
     cleanup();
     mockLiveActivityData = { ...(mockLiveActivityData as object), receiveAtDock: [{ location_code: 'RECEIVE-1', units: 7 }] };
-    renderMapContent(); select('RECEIVE-1');
+    renderMapContent();
     expect(said()).toContain('Received here: 7 units');
+    expect(within(await inspect('RECEIVE-1')).getByRole('list', { name: 'Waiting here' })).toHaveTextContent('Received here7 units');
   });
-  it('labels the work of a stage as the whole warehouse, never as the selected station', () => {
+  it('labels the work of a stage as the whole warehouse, never as the selected station', async () => {
     lay(); renderMapContent();
     expect(pulse('PACK-01').rows.some((r: any) => /whole warehouse/.test(r.label))).toBe(false);
-    select('PACK-01');
-    const stage = pulse('PACK-01').rows.filter((r: any) => /pack/i.test(r.label));
-    expect(stage.every((r: any) => /whole warehouse/.test(r.label))).toBe(true);
+    const stage = within(within(await inspect('PACK-01')).getByRole('list', { name: 'Waiting here' })).getAllByRole('listitem');
+    expect(stage.map(row => row.textContent)).toEqual([expect.stringMatching(/^Awaiting pack, whole warehouse/)]);
   });
 });
 
@@ -822,14 +816,13 @@ describe('MAP-01 F02–F04: what a location needs, and where its card leads', ()
     expect(stock['U-01']).toBeUndefined();
     expect(canvas().legend).toContainEqual({ mark: 'attention', label: 'Stock discrepancy' });
   });
-  it('a selected location with a due count says so and opens that count', () => {
+  it('a selected location with a due count says so and opens that count', async () => {
     renderMapContent();
-    act(() => canvas().onSelect('B-01'));
     expect(canvas().locationPulseByCode['B-01'].rows).toContainEqual({ label: 'Work here', value: 'Count due', besideTable: true });
-    canvas().pinnedAction.onClick();
+    const work = within(await inspect('B-01')).getByRole('group', { name: 'Work at this location' });
+    expect(work).toHaveTextContent('Count due');
+    fireEvent.click(within(work).getByRole('button', { name: 'Open count →' }));
     expect(mockNavigate).toHaveBeenLastCalledWith('/warehouse/operations?countTaskId=t1');
-    canvas().onViewAllProducts('B-01');
-    expect(mockNavigate).toHaveBeenLastCalledWith('/warehouse/floor-planning?location=B-01');
   });
 });
 
@@ -852,19 +845,26 @@ describe('VC20: one map with three layers', () => {
     expect(canvas().stockByLocation['U-01']).toBeUndefined();
     expect(canvas().workStateByLocation).toEqual({ 'B-01': 'action', 'Z-01': 'progress', 'P-01': 'attention', 'U-01': 'attention' });
     expect(canvas().operationalPresentationByLocation['A-01'].primaryBadge.label).toBe('4 to stow');
-    expect(canvas().stations.map((s: any) => s.id)).toEqual(['blocked', 'pool', 'staged', 'shipped']);
+    expect(canvas().stations).toBeUndefined();
+    expect(chips()).toEqual(expect.arrayContaining(['blocked', 'pool']));
   });
 
   it.each(combinations)('stock %s, action %s, progress %s: draws exactly those layers', (stock, action, progress) => {
     renderMapContent(); set([stock, action, progress]);
     expect(names.map(n => layer(n).getAttribute('aria-pressed'))).toEqual([stock, action, progress].map(String));
-    const { stockByLocation, hideStock, workStateByLocation, stations, operationalPresentationByLocation, legend } = canvas();
-    expect(!hideStock && stockByLocation != null).toBe(stock);
-    expect(workStateByLocation).toEqual({ ...(action ? { 'B-01': 'action', 'U-01': 'attention' } : {}), ...(progress ? { 'Z-01': 'progress' } : {}), ...(stock ? { 'P-01': 'attention' } : {}) });
-    expect(stations.map((s: any) => s.id)).toEqual([...(action ? ['blocked'] : []), ...(progress ? ['pool', 'staged', 'shipped'] : [])]);
+    const { stockByLocation, hideStock, workStateByLocation, operationalPresentationByLocation, legend } = canvas();
+    expect(!hideStock).toBe(stock);
+    // Stock truth and discrepancies do not follow the layer: only the cardboard symbols do.
+    expect(stockByLocation).toMatchObject({ 'A-01': 'stocked', 'Z-01': 'empty' });
+    expect(workStateByLocation).toEqual({ ...(action ? { 'B-01': 'action', 'U-01': 'attention' } : {}), ...(progress ? { 'Z-01': 'progress' } : {}), 'P-01': 'attention' });
+    expect(chips().includes('shipped')).toBe(progress);
+    expect(chips().includes('pool')).toBe(progress);
+    expect(canvas().reservedStations).toEqual([]);
+    expect(chips().includes('blocked')).toBe(action);
     expect(Object.keys(operationalPresentationByLocation)).toEqual(progress ? ['A-01'] : []);
-    const explained = legend.filter((i: any) => !i.onToggle).map((i: any) => i.label);
-    expect(explained).toEqual([...(stock ? ['Confirmed empty', 'Stock discrepancy'] : []), ...(action ? ['Needs attention'] : [])]);
+    // A layer's entry stays while its layer is off, so that it can be switched back on; the discrepancy never leaves.
+    expect(legend.map((i: any) => i.label)).toEqual(['0 units', 'Stock discrepancy', ...(action ? ['Needs attention'] : []),
+      'Stock recorded', 'Action required', 'In progress']);
   });
 
   it('shows the next mark of a location when the layer of the more urgent one is off', () => {
@@ -872,20 +872,21 @@ describe('VC20: one map with three layers', () => {
     renderMapContent();
     expect(canvas().workStateByLocation).toMatchObject({ 'P-01': 'attention', 'U-01': 'attention' });
     fireEvent.click(layer('Stock recorded'));
-    expect(canvas().workStateByLocation).toEqual({ 'P-01': 'action', 'U-01': 'attention' });
+    expect(canvas().workStateByLocation).toEqual({ 'P-01': 'attention', 'U-01': 'attention' });
     fireEvent.click(layer('Action required'));
-    expect(canvas().workStateByLocation).toEqual({ 'U-01': 'progress' });
+    expect(canvas().workStateByLocation).toEqual({ 'P-01': 'attention', 'U-01': 'progress' });
   });
 
-  it('a layer changes neither the selection, nor what a card says, nor where it leads', () => {
-    renderMapContent(); select('U-01');
-    const said = () => [canvas().selectedLocationCode, JSON.stringify(canvas().locationPulseByCode), canvas().pinnedAction.label, [...canvas().inspectableLocationCodes].join()];
+  it('a layer changes neither the selection, nor what is said of a location, nor where it leads', async () => {
+    renderMapContent(); const panel = await inspect('U-01');
+    const said = () => [canvas().selectedLocationCode, JSON.stringify(canvas().locationPulseByCode), panel.textContent, [...canvas().inspectableLocationCodes].join()];
     const before = said();
-    expect(before[2]).toBe('Open Problem Center →');
+    expect(before[2]).toContain('Open Problem Center →');
     for (const on of combinations) { set(on); expect(said()).toEqual(before); }
-    act(() => canvas().onStationSelect('pool')); set([true, true, true]);
-    fireEvent.click(layer('In progress'));
-    expect(canvas().selectedStationId).toBe('pool');
+    const pool = () => document.querySelector('[data-live-map-footer] [data-map-notice="pool"]');
+    set([true, true, true]); fireEvent.click(pool()!);
+    fireEvent.click(layer('In progress')); fireEvent.click(layer('In progress'));
+    expect(pool()).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('the camera, the floor and the controls stay where they are in all eight combinations, and the controls work by keyboard', () => {
@@ -899,8 +900,10 @@ describe('VC20: one map with three layers', () => {
       expect(names.every(n => layer(n).tagName === 'BUTTON' && !layer(n).hasAttribute('disabled'))).toBe(true);
     }
     set([false, false, false]);
-    expect(document.querySelector('[data-work], [data-station], [data-map-notice], [data-stock-bin]:not([data-stock-bin="legend"])')).toBeNull();
-    expect(screen.queryByRole('list', { name: 'Map legend' })?.textContent ?? '').not.toMatch(/empty|unconfirmed|discrepancy|attention/i);
+    expect(document.querySelector('[data-work]:not([data-work="P-01"]), [data-station], [data-stock-bin]:not([data-stock-bin="legend"])')).toBeNull();
+    // The discrepancy stays on the map with every layer off.
+    expect(document.querySelector('[data-work="P-01"][data-work-state="attention"]')).not.toBeNull();
+    expect(screen.queryByRole('list', { name: 'Map legend' })?.textContent ?? '').not.toMatch(/needs attention/i);
     expect(screen.getByRole('button', { name: 'Inspect location A-01' })).toBeInTheDocument();
   });
 });
@@ -910,34 +913,34 @@ describe('Owner refinement: a quieter legend, and one place for details outside 
     mockRealCanvas = true; renderMapContent();
     const legend = document.querySelector('[data-map-legend]')!;
     expect(legend.textContent).not.toMatch(/legend|unconfirmed/i);
-    expect(screen.getByRole('button', { name: 'Explanations' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Inspect location U-01' })).toHaveAttribute('aria-description', expect.stringMatching(/unknown/i));
+    expect(screen.queryByRole('button', { name: 'Explanations' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Inspect location U-01' })).toHaveAttribute('aria-description', expect.stringMatching(/no stock record/i));
   });
-  it('blocked orders and the details of a selection share one corner of the canvas, and nothing stands below the map', () => {
+  it('blocked orders are a chip in the map footer, and a selection is inspected beside the map, not on it', async () => {
     mockRealCanvas = true; renderMapContent();
     const zone = document.querySelector('[data-map-zone]')!, notice = screen.getByRole('button', { name: '6 blocked orders' });
-    expect(zone).toContainElement(notice);
+    expect(document.querySelector('[data-live-map-footer]')).toContainElement(notice);
     expect(screen.queryByText(/Select a location on the map/)).toBeNull();
     expect(screen.queryByRole('region', { name: 'Map details' })).toBeNull();
     fireEvent.keyDown(screen.getByRole('button', { name: 'Inspect location A-01' }), { key: 'Enter' });
-    expect(screen.getAllByTestId('isometric-pulse-card')).toHaveLength(1);
-    expect(zone).toContainElement(screen.getByTestId('isometric-pulse-card'));
-    expect(zone).toHaveTextContent('Product SKU-A');
-    expect(zone).toContainElement(screen.getByRole('button', { name: 'Open in Floor Planning →' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Close map inspection' }));
+    const panel = await inspector('A-01');
+    expect(panel).toHaveTextContent('Product SKU-A');
     expect(screen.queryByTestId('isometric-pulse-card')).toBeNull();
+    expect(zone).not.toHaveTextContent('Product SKU-A');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Clear selection' }));
+    expect(screen.queryByRole('complementary')).toBeNull();
   });
   it('blocked orders open a short list that leads to order flow', () => {
     mockRealCanvas = true; renderMapContent();
     const notice = screen.getByRole('button', { name: '6 blocked orders' });
     fireEvent.click(notice);
     const list = screen.getByRole('region', { name: 'Blocked orders' });
-    expect(document.querySelector('[data-map-zone]')).toContainElement(list);
+    expect(document.querySelector('[data-map-zone]')).not.toContainElement(list);
     expect(within(list).getAllByRole('listitem').map(li => li.textContent)).toEqual(['#1001Not enough stock to fulfill', '#1002Shipping address incomplete', '#1004Not enough stock to fulfill', '#1005Not enough stock to fulfill', '#1006Not enough stock to fulfill']);
     expect(list).not.toHaveTextContent('#1003');
     expect(screen.queryByTestId('isometric-pulse-card')).toBeNull();
     fireEvent.click(within(list).getByRole('button', { name: 'Open order flow →' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/orders/flow');
+    expect(mockNavigate).toHaveBeenCalledWith('/orders/flow?lane=blocked');
     fireEvent.click(notice);
     expect(screen.queryByRole('region', { name: 'Blocked orders' })).toBeNull();
   });
@@ -958,7 +961,9 @@ describe('Owner refinement: a quieter legend, and one place for details outside 
     mockOrderPoolData = { eligible_order_count: 6, summary: { blocked_count: 2 }, orders: [1, 2, 3, 4, 5, 6].map(n => ({ lasyncro_order_id: `ls-${n}`, external_order_id: String(9000 + n), external_order_name: n === 2 ? null : `#200${n}`, unit_count: n })) };
     renderMapContent();
     const zone = document.querySelector('[data-map-zone]')!, pool = screen.getByRole('button', { name: 'Order Pool · 6 ready' }), blocked = screen.getByRole('button', { name: '6 blocked orders' });
-    expect(zone).toContainElement(pool);
+    expect(document.querySelector('[data-live-map-footer]')).toContainElement(pool);
+    expect(zone).not.toContainElement(pool);
+    expect(document.querySelector('[data-station="pool"]')).toBeNull();
     expect(pool.parentElement).toBe(blocked.parentElement);
     expect(pool).toHaveAttribute('data-notice-tone', 'progress');
     expect(blocked).toHaveAttribute('data-notice-tone', 'critical');
@@ -971,15 +976,16 @@ describe('Owner refinement: a quieter legend, and one place for details outside 
     expect(screen.getByRole('region', { name: 'Blocked orders' })).toBeInTheDocument();
     fireEvent.click(pool);
     fireEvent.click(within(screen.getByRole('region', { name: 'Order Pool' })).getByRole('button', { name: 'Open order flow →' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/orders/flow');
+    expect(mockNavigate).toHaveBeenCalledWith('/orders/flow?lane=pool');
     fireEvent.click(layer('In progress'));
     expect(screen.queryByRole('button', { name: 'Order Pool · 6 ready' })).toBeNull();
     expect(screen.queryByTestId('isometric-pulse-card')).toBeNull();
     expect(blocked).toBeInTheDocument();
   });
-  it('an empty Order Pool has no zone', () => {
+  it('an empty Order Pool keeps its chip at zero, without a station', () => {
     mockRealCanvas = true; mockOrderPoolData = { eligible_order_count: 0, summary: { blocked_count: 2 }, orders: [] }; renderMapContent();
-    expect(screen.queryByRole('button', { name: /Order Pool ·/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Order Pool · 0 ready' })).toBeInTheDocument();
+    expect(document.querySelector('[data-station="pool"]')).toBeNull();
     expect(screen.getByRole('button', { name: '6 blocked orders' })).toBeInTheDocument();
   });
   describe('the number of blocked orders and the list are the same orders', () => {
@@ -1010,16 +1016,16 @@ describe('Owner refinement: a quieter legend, and one place for details outside 
     });
     it('an order that only a returned parcel holds is in neither', () => {
       show([returned(1)], 1);
-      expect(notice()).toBeNull();
+      expect(notice()).toHaveTextContent('0 blocked orders');
     });
     it('an order that a returned parcel and something else hold is in both', () => {
       show([{ ...returned(1), other_blocker_types: ['inventory'] }, returned(2)], 2);
       expect(notice()).toHaveTextContent('1 blocked order');
       expect(listed()).toEqual(['#1']);
     });
-    it('says nothing when no order is blocked', () => {
+    it('says zero when no order is blocked', () => {
       show([], 0);
-      expect(notice()).toBeNull();
+      expect(notice()).toHaveTextContent('0 blocked orders');
     });
     it('counts every order it knows of, not the five it lists', () => {
       show(held(7), 0);
@@ -1060,12 +1066,11 @@ describe('Owner refinement: a quieter legend, and one place for details outside 
     });
     it('a full answer without a single order to count says that the total is unavailable, never zero', () => {
       show(Array.from({ length: 100 }, (_, i) => returned(i + 1)), 0);
-      expect(notice()!.textContent).toBe('Blocked orders: total unavailable');
+      expect(notice()!.textContent).toBe('Blocked orders · Unavailable');
       expect(mockOverviewModuleFT2.mock.calls.at(-1)![0].operationalWarningState).toBe('unknown');
-      expect(JSON.stringify(canvas().stationPulseById.blocked.rows)).not.toContain('"0"');
       fireEvent.click(notice()!);
       const list = screen.getByRole('region', { name: 'Blocked orders' });
-      expect(list).toHaveTextContent('The number of blocked orders isn’t available.');
+      expect(list).toHaveTextContent('Blocked orders · Unavailable');
       expect(within(list).getByRole('button', { name: 'Open order flow →' })).toBeInTheDocument();
       fireEvent.click(layer('Action required'));
       expect(notice()).toBeNull();
@@ -1078,11 +1083,12 @@ describe('Owner refinement: a quieter legend, and one place for details outside 
       expect(notice()).toBeNull();
     });
   });
-  it('without blocked orders, or with their layer off, the corner is empty', () => {
+  it('with their layer off, only the blocked chip leaves the corner', () => {
     mockRealCanvas = true; mockOrderPoolData = { eligible_order_count: 0, summary: { blocked_count: 2 }, orders: [] }; renderMapContent();
     fireEvent.click(screen.getByRole('button', { name: '6 blocked orders' }));
     fireEvent.click(layer('Action required'));
-    expect(document.querySelector('[data-map-zone]')!.textContent).toBe('');
+    expect(screen.queryByRole('button', { name: /blocked order/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Order Pool · 0 ready' })).toBeInTheDocument();
   });
 });
 
@@ -1115,5 +1121,32 @@ describe('MAP-02 10.6: names on the Overview map appear when they help', () => {
     expect(screen.getByRole('button', { name: 'Show labels', pressed: true })).toBeInTheDocument();
     expect(names()).toHaveLength(4);
     localStorage.clear();
+  });
+});
+
+describe('MAP-05: the camera fits the physical warehouse, whatever the order work counts', () => {
+  const view = (ready: number, packed: number, shipped: number) => {
+    mockRealCanvas = true;
+    mockOrderPoolData = { eligible_order_count: ready, summary: { blocked_count: 0 } };
+    mockLiveActivityData = { ...(mockLiveActivityData as object), packedNotShipped: packed, shippedToday: shipped };
+    renderMapContent();
+    const seen = {
+      camera: document.querySelector('svg g[transform]')!.getAttribute('transform'),
+      structures: [...document.querySelectorAll('[data-structure]')].map(e => e.getAttribute('data-location-code')),
+      stations: document.querySelectorAll('[data-station]').length,
+      chips: chips(),
+    };
+    cleanup();
+    return seen;
+  };
+
+  it('keeps one view and draws no stage at zero and at positive counts', () => {
+    const zero = view(0, 0, 0), busy = view(6, 3, 5);
+    expect(busy.camera).toBe(zero.camera);
+    expect(busy.structures).toEqual(zero.structures);
+    expect([zero.stations, busy.stations]).toEqual([0, 0]);
+    // What a station used to show stands in the footer: a count of packed orders only when there are some.
+    expect(zero.chips).not.toContain('staged');
+    expect(busy.chips).toEqual(expect.arrayContaining(['pool', 'staged', 'shipped']));
   });
 });

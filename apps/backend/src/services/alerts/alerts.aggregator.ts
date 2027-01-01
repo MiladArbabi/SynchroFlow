@@ -12,6 +12,7 @@ import { readCurrentWaitingV1Records } from '../decision/interventionOutcome.ser
 import { readCurrentFulfillmentSlaSummary } from '../orders/fulfillmentSla.service.js';
 import { createNotificationsForAlertActivation } from '../notifications/notificationSourceAdapter.js';
 import { presentTotal } from '../shopify/shopifyOrderFinancials.service.js';
+import { retireResolvedAlerts } from './operationalAlertLifecycle.js';
 
 /**
  * ALERTS AGGREGATOR SERVICE (AL-01)
@@ -548,6 +549,8 @@ export async function aggregateAlertsForShopInTransaction(
     deactivateQuery.whereNotIn('alert_key', activeKeys);
   }
   const deactivatedCount = await deactivateQuery;
+  // D4-B: alerts raised by warehouse and shipping events retire from their records.
+  await retireResolvedAlerts(trx, shopId);
 
   console.info('[ALERTS_AGGREGATED]', {
     shopId,
